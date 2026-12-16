@@ -23,9 +23,8 @@
     ::-webkit-scrollbar-thumb { background: #1e3a5f; border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: #0ea5e9; }
     .glass-card {
-      background: rgba(15, 23, 42, 0.82);
-      backdrop-filter: blur(10px);
-      border: 1px solid rgba(56, 189, 248, 0.16);
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid rgba(56, 189, 248, 0.18);
     }
     .nav-btn.active {
       background: linear-gradient(90deg, rgba(14, 165, 233, 0.25) 0%, rgba(37, 99, 235, 0.15) 100%);
@@ -368,10 +367,16 @@
           <h2 class="text-xl font-extrabold text-white">الكتالوجات والأسعار (PDF)</h2>
           <p class="text-xs text-slate-400">ارفع كتالوجات التجار بصيغة PDF وتصفحها، أو أضف بنود الأسعار والخدمات مباشرة</p>
         </div>
-        <button type="button" id="openNewPriceItemBtn" class="inline-flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold px-4 py-2.5 rounded-xl transition">
-          <i data-lucide="plus" class="w-4 h-4"></i>
-          <span>إضافة بند سعر / خدمة</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="wipeAllCatalogBtn" onclick="wipeAllCatalogsWithPassword()" class="inline-flex items-center justify-center gap-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-xl transition">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+            <span>مسح الكتالوج بالكامل</span>
+          </button>
+          <button type="button" id="openNewPriceItemBtn" class="inline-flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold px-4 py-2.5 rounded-xl transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>إضافة بند سعر / خدمة</span>
+          </button>
+        </div>
       </div>
 
       <!-- PDF Upload Box -->
@@ -434,6 +439,10 @@
           <button type="button" id="openTransferToSalesBtn" onclick="openBulkTransferToSalesModal()" class="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-xl transition">
             <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
             <span>تحويل من التجار لمخزن المبيعات (+%)</span>
+          </button>
+          <button type="button" id="wipeAllInvBtn" onclick="wipeAllInventoryWithPassword()" class="inline-flex items-center justify-center gap-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-xl transition">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+            <span>مسح البضاعة بالكامل</span>
           </button>
           <button type="button" id="openNewInvBtn" class="inline-flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition">
             <i data-lucide="plus" class="w-4 h-4"></i>
@@ -3284,12 +3293,15 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
       }
     };
 
-    // Reliable 10-second polling fallback so Mobile & PC ALWAYS receive updates even if WebSocket sleeps
+    // Smart 30-second polling fallback (skips if modal is open or user is typing to prevent any lag)
     setInterval(() => {
-      if (sb && document.visibilityState !== 'hidden') {
+      const modalOpen = !document.getElementById('appModal')?.classList.contains('hidden');
+      const activeTag = document.activeElement?.tagName;
+      const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      if (sb && document.visibilityState !== 'hidden' && !modalOpen && !isTyping) {
         syncFromSupabase();
       }
-    }, 10000);
+    }, 30000);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && sb) {
@@ -4308,6 +4320,81 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
       renderSalesCatalogShelf();
     };
     renderSalesCatalogShelf();
+
+    // ---------- PERFORMANCE OPTIMIZATION (THROTTLE LUCIDE DOM SCANS) ----------
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      const _rawCreateIcons = window.lucide.createIcons.bind(window.lucide);
+      let _lucideTimer = null;
+      window.lucide.createIcons = function() {
+        if (_lucideTimer) return;
+        _lucideTimer = setTimeout(() => {
+          _lucideTimer = null;
+          try { _rawCreateIcons(); } catch (e) {}
+        }, 120);
+      };
+    }
+
+    // Hide wipe buttons from eng_manager
+    const _origRenderCatWipe = renderCatalogs;
+    renderCatalogs = function() {
+      _origRenderCatWipe();
+      const canWipe = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const wc = document.getElementById('wipeAllCatalogBtn');
+      if (wc) wc.classList.toggle('hidden', !canWipe);
+    };
+    const _origRenderInvWipe = renderInventory;
+    renderInventory = function() {
+      _origRenderInvWipe();
+      const canWipe = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const wi = document.getElementById('wipeAllInvBtn');
+      if (wi) wi.classList.toggle('hidden', !canWipe);
+    };
+
+    // ---------- PASSWORD-PROTECTED WIPE CATALOG / INVENTORY ----------
+    window.wipeAllCatalogsWithPassword = function() {
+      const canWipe = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      if (!canWipe) { showToast('هذا الإجراء متاح للإدارة فقط'); return; }
+      requireResetPassword('مسح الكتالوج والأسعار بالكامل (محمي بكلمة مرور)', async () => {
+        state.catalogs = [];
+        state.priceItems = [];
+        saveState();
+        renderCatalogs();
+        if (typeof renderSalesCatalogShelf === 'function') renderSalesCatalogShelf();
+        if (typeof logActivity === 'function') logActivity('مسح الكتالوج بالكامل', 'تم حذف جميع ملفات الكتالوج والأسعار بكلمة المرور');
+        if (typeof sbExec === 'function') sbExec(c => c.from('price_items').delete().gt('id', 0));
+        showToast('تم مسح الكتالوج والأسعار بالكامل بنجاح');
+      });
+    };
+
+    window.wipeAllInventoryWithPassword = function() {
+      const canWipe = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      if (!canWipe) { showToast('هذا الإجراء متاح للإدارة فقط'); return; }
+      requireResetPassword('مسح البضاعة بالكامل (محمي بكلمة مرور)', () => {
+        openModal('اختر المخزن المراد مسحه', `
+          <div class="space-y-3 text-xs">
+            <p class="text-slate-300">تم التحقق من كلمة المرور — حدد ما تريد مسحه:</p>
+            <button type="button" onclick="execWipeInventory('all')" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-2.5 rounded-xl">مسح كل البضاعة (مخزن المبيعات + مخزن التجار)</button>
+            <button type="button" onclick="execWipeInventory('sales')" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-2.5 rounded-xl">مسح مخزن المبيعات فقط</button>
+            <button type="button" onclick="execWipeInventory('supplier')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-xl">مسح مخزن التجار فقط</button>
+          </div>
+        `);
+      });
+    };
+
+    window.execWipeInventory = function(scope) {
+      if (scope === 'all') {
+        state.inventory = [];
+        if (typeof sbExec === 'function') sbExec(c => c.from('inventory').delete().gt('id', 0));
+      } else {
+        state.inventory = state.inventory.filter(i => (i.warehouse_type || 'sales') !== scope);
+      }
+      saveState();
+      closeModal();
+      renderInventory();
+      if (typeof renderSalesCatalogShelf === 'function') renderSalesCatalogShelf();
+      if (typeof logActivity === 'function') logActivity('مسح البضاعة', `نطاق المسح: ${scope === 'all' ? 'كل المخازن' : scope === 'sales' ? 'مخزن المبيعات' : 'مخزن التجار'}`);
+      showToast('تم مسح البضاعة المحددة بنجاح');
+    };
 
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
