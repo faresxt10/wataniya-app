@@ -149,6 +149,11 @@
           <i data-lucide="users" class="w-4 h-4 text-sky-400"></i>
           <span>الموظفين وعدة الشغل</span>
         </button>
+
+        <button type="button" id="navLogBtn" data-tab="activity_log" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-slate-800/70 transition">
+          <i data-lucide="scroll-text" class="w-4 h-4 text-purple-400"></i>
+          <span>سجل النشاطات (Log)</span>
+        </button>
       </nav>
     </div>
 
@@ -508,6 +513,61 @@
             <button type="button" id="openNewToolBtn" class="text-xs bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg">+ إضافة عدة</button>
           </div>
           <div id="toolsList" class="space-y-2.5"></div>
+        </div>
+      </div>
+    </section>
+    <!-- TAB 7: ACTIVITY LOG (PASSWORD PROTECTED) -->
+    <section id="tab-activity_log" class="tab-panel hidden space-y-4">
+      <div id="logLockScreen" class="glass-card rounded-2xl p-8 max-w-md mx-auto text-center space-y-4 my-8">
+        <div class="w-16 h-16 rounded-2xl bg-purple-500/15 text-purple-400 flex items-center justify-center mx-auto border border-purple-500/30">
+          <i data-lucide="lock" class="w-8 h-8"></i>
+        </div>
+        <h2 class="text-xl font-extrabold text-white">سجل النشاطات (Log) محمي</h2>
+        <p class="text-xs text-slate-400">أدخل كلمة مرور السجل لمتابعة كل ما فعله المستخدمون (دخول، مبيعات، حسابات، تعديل أسعار، تواصل مع العملاء)</p>
+        <div class="space-y-3">
+          <input id="logPasswordInput" type="password" placeholder="أدخل كلمة مرور السجل..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-center text-white focus:outline-none focus:border-purple-400" />
+          <p id="logErrorMsg" class="hidden text-xs text-rose-400 font-semibold">كلمة المرور غير صحيحة</p>
+          <button type="button" id="unlockLogBtn" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-extrabold py-2.5 rounded-xl transition">فتح سجل النشاطات</button>
+        </div>
+        <p class="text-[11px] text-slate-500">كلمة المرور الافتراضية للسجل: <span class="text-purple-300 font-mono font-bold">9090</span></p>
+      </div>
+
+      <div id="logContent" class="hidden space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-xl font-extrabold text-white">سجل النشاطات والرقابة (Activity Log)</h2>
+            <p class="text-xs text-slate-400">توثيق تلقائي لكل عملية: من فتح التطبيق، باع، عدّل في الحسابات أو الأسعار، أو تواصل مع عميل</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="changeLogPassBtn" class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-700">تغيير الباسورد</button>
+            <button type="button" id="lockLogBtn" class="inline-flex items-center gap-1.5 bg-rose-500/15 text-rose-300 text-xs font-bold px-3 py-2 rounded-xl border border-rose-500/30">قفل السجل</button>
+          </div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-3 flex flex-col sm:flex-row gap-3">
+          <input id="logSearchInput" type="text" placeholder="ابحث في السجل (مثال: مبيعات، حسابات، واتساب، سعر)..." class="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500" />
+          <select id="logActorFilter" class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+            <option value="all">كل المستخدمين</option>
+            <option value="CEO">المدير التنفيذي (CEO)</option>
+            <option value="مساعد الـ CEO">مساعد الـ CEO</option>
+            <option value="مدير المهندسين">مدير المهندسين</option>
+          </select>
+        </div>
+
+        <div class="glass-card rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-right text-sm">
+              <thead class="bg-slate-900/95 text-purple-300 border-b border-slate-800">
+                <tr>
+                  <th class="py-3 px-4">الوقت</th>
+                  <th class="py-3 px-4">المستخدم</th>
+                  <th class="py-3 px-4">الإجراء</th>
+                  <th class="py-3 px-4">التفاصيل</th>
+                </tr>
+              </thead>
+              <tbody id="logTableBody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -2091,6 +2151,179 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
           .subscribe();
       } catch (e) {}
     }
+  </script>
+
+  <script>
+    // ---------- PASSWORD-PROTECTED ACTIVITY LOG ----------
+    if (!state.logPassword) state.logPassword = '9090';
+    state.logUnlocked = false;
+    if (!state.activityLogs) state.activityLogs = [];
+
+    function logActivity(action, details) {
+      const actor = state.currentUser && state.users[state.currentUser]
+        ? state.users[state.currentUser].label
+        : 'زائر / النظام';
+      const entry = {
+        id: Date.now(),
+        time: new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }),
+        actor,
+        action,
+        details
+      };
+      state.activityLogs.unshift(entry);
+      if (state.activityLogs.length > 200) state.activityLogs.pop();
+      saveState();
+      if (state.logUnlocked) renderActivityLog();
+      if (typeof sbExec === 'function') {
+        sbExec(c => c.from('activity_logs').insert([{ actor, action, details }]));
+      }
+    }
+
+    function renderActivityLog() {
+      const lockScreen = document.getElementById('logLockScreen');
+      const content = document.getElementById('logContent');
+      if (!lockScreen || !content) return;
+
+      if (!state.logUnlocked) {
+        lockScreen.classList.remove('hidden');
+        content.classList.add('hidden');
+        return;
+      }
+      lockScreen.classList.add('hidden');
+      content.classList.remove('hidden');
+
+      const q = (document.getElementById('logSearchInput')?.value || '').trim().toLowerCase();
+      const actorFilter = document.getElementById('logActorFilter')?.value || 'all';
+      const tbody = document.getElementById('logTableBody');
+      if (!tbody) return;
+
+      const filtered = state.activityLogs.filter(l => {
+        const matchQ = !q || l.action.toLowerCase().includes(q) || l.details.toLowerCase().includes(q) || l.actor.toLowerCase().includes(q);
+        const matchA = actorFilter === 'all' || l.actor.includes(actorFilter);
+        return matchQ && matchA;
+      });
+
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-slate-400 text-xs">لا توجد نشاطات مسجلة مطابقة.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => `
+        <tr class="hover:bg-slate-800/40">
+          <td class="py-2.5 px-4 text-xs text-slate-400 font-mono">${l.time}</td>
+          <td class="py-2.5 px-4 font-bold text-sky-300 text-xs">${l.actor}</td>
+          <td class="py-2.5 px-4"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300">${l.action}</span></td>
+          <td class="py-2.5 px-4 text-slate-200 text-xs">${l.details}</td>
+        </tr>
+      `).join('');
+    }
+
+    document.getElementById('unlockLogBtn')?.addEventListener('click', () => {
+      const val = document.getElementById('logPasswordInput').value;
+      if (val === state.logPassword) {
+        state.logUnlocked = true;
+        document.getElementById('logErrorMsg').classList.add('hidden');
+        document.getElementById('logPasswordInput').value = '';
+        renderActivityLog();
+        showToast('تم فتح سجل النشاطات');
+      } else {
+        document.getElementById('logErrorMsg').classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('lockLogBtn')?.addEventListener('click', () => {
+      state.logUnlocked = false;
+      renderActivityLog();
+      showToast('تم قفل سجل النشاطات');
+    });
+
+    document.getElementById('changeLogPassBtn')?.addEventListener('click', () => {
+      openModal('تغيير كلمة مرور السجل', `
+        <form id="changeLogPassForm" class="space-y-3">
+          <input id="newLogPassInput" type="password" required placeholder="كلمة المرور الجديدة" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <button type="submit" class="w-full bg-purple-600 text-white font-bold py-2.5 rounded-xl">حفظ كلمة المرور</button>
+        </form>
+      `);
+      document.getElementById('changeLogPassForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.logPassword = document.getElementById('newLogPassInput').value.trim();
+        saveState();
+        closeModal();
+        showToast('تم تحديث كلمة مرور السجل');
+      });
+    });
+
+    ['logSearchInput', 'logActorFilter'].forEach(id => {
+      document.getElementById(id)?.addEventListener('input', renderActivityLog);
+    });
+
+    // Hook activity logging into login, accounting, WhatsApp/tel clicks, and all forms
+    document.getElementById('loginForm')?.addEventListener('submit', () => {
+      setTimeout(() => {
+        if (state.currentUser) logActivity('تسجيل دخول / فتح التطبيق', 'دخل إلى النظام وبدأ العمل');
+      }, 100);
+    });
+
+    document.getElementById('unlockAccBtn')?.addEventListener('click', () => {
+      setTimeout(() => {
+        if (state.accUnlocked) logActivity('دخول الحسابات', 'فتح قسم الحسابات والمالية');
+      }, 100);
+    });
+
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('a');
+      if (a && a.href) {
+        if (a.href.includes('wa.me')) logActivity('تواصل واتساب مع عميل', 'ضغط على زرار واتساب لمراسلة عميل');
+        else if (a.href.startsWith('tel:')) logActivity('اتصال هاتفي', `ضغط للاتصال بالرقم ${a.href.replace('tel:', '')}`);
+      }
+    });
+
+    document.addEventListener('submit', (e) => {
+      const fid = e.target.id;
+      const map = {
+        newReqForm: ['إضافة طلب عميل', () => document.getElementById('nrClient')?.value || 'طلب جديد'],
+        editReqForm: ['تعديل طلب عميل', () => document.getElementById('erClient')?.value || 'تعديل طلب'],
+        newSaleForm: ['عملية مبيعات', () => `${document.getElementById('nsType')?.value}: ${document.getElementById('nsClient')?.value} (${document.getElementById('nsPrice')?.value} ج.م)`],
+        editSaleForm: ['تعديل مبيعات', () => document.getElementById('esClient')?.value || 'تعديل مبيعات'],
+        newPriceForm: ['إضافة/تعديل سعر', () => `${document.getElementById('npName')?.value} بسعر ${document.getElementById('npPrice')?.value} ج.م`],
+        newTxForm: ['حركة في الحسابات', () => `${document.getElementById('ntType')?.value}: ${document.getElementById('ntDesc')?.value} (${document.getElementById('ntAmount')?.value} ج.م)`],
+        newInvForm: ['إضافة للمخزن', () => document.getElementById('niName')?.value || 'صنف مخزن'],
+        newSupForm: ['إضافة تاجر', () => document.getElementById('nsName')?.value || 'تاجر جديد']
+      };
+      if (map[fid]) {
+        const [act, fn] = map[fid];
+        logActivity(act, fn());
+      }
+    });
+
+    // Also load online logs on sync if table exists
+    const _origSync = syncFromSupabase;
+    syncFromSupabase = async function() {
+      await _origSync();
+      if (sb) {
+        try {
+          const { data, error } = await sb.from('activity_logs').select('*').order('id', { ascending: false }).limit(100);
+          if (!error && Array.isArray(data) && data.length) {
+            state.activityLogs = data.map(l => ({
+              id: l.id,
+              time: l.created_at ? new Date(l.created_at).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '',
+              actor: l.actor || '',
+              action: l.action || '',
+              details: l.details || ''
+            }));
+            if (state.logUnlocked) renderActivityLog();
+          }
+        } catch (e) {}
+      }
+    };
+
+    const _origRenderAllForLog = renderAll;
+    renderAll = function() {
+      _origRenderAllForLog();
+      renderActivityLog();
+      if (window.lucide) lucide.createIcons();
+    };
+    renderActivityLog();
   </script>
 </body>
 </html>
