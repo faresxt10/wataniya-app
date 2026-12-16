@@ -2895,5 +2895,157 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
     };
     renderInvoices();
   </script>
+
+  <script>
+    // ---------- PRE-APPROVAL QUOTE + TECH DELIVERY & AUTO-INVOICE + RATING WA ----------
+    window.openQuoteModal = function(reqId) {
+      const r = state.requests.find(x => x.id === reqId);
+      if (!r) return;
+      openModal('تحديد التكلفة التقديرية وموافقة العميل', `
+        <form id="quoteForm" class="space-y-3">
+          <p class="text-xs text-slate-300">العميل: <b>${r.client}</b> — ${r.service}</p>
+          <input id="qfEstCost" type="number" required value="${r.estCost || ''}" placeholder="التكلفة التقديرية (ج.م)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <div class="flex gap-2">
+            <button type="submit" class="flex-1 bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl">حفظ وإرسال واتساب للموافقة</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('quoteForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        r.estCost = Number(document.getElementById('qfEstCost').value);
+        saveState();
+        closeModal();
+        renderAll();
+        const msg = `مرحباً ${r.client}، بخصوص طلبك رقم #${r.id} (${r.service}) من الوطنية للأنظمة الحديثة، التكلفة التقديرية هي: ${r.estCost} ج.م. هل توافق على البدء وإرسال الفني؟`;
+        if (typeof logActivity === 'function') logActivity('عرض سعر قبل الإرسال', `إرسال تكلفة تقديرية ${r.estCost} ج.م للعميل ${r.client}`);
+        window.open(waUrl(r.phone, msg), '_blank', 'noopener');
+      });
+    };
+
+    window.openDeliverAndInvoiceModal = function(reqId) {
+      const r = state.requests.find(x => x.id === reqId);
+      if (!r) return;
+      openModal('تسليم الطلب وإصدار فاتورة', `
+        <form id="deliverInvForm" class="space-y-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">نوع العملية:</label>
+            <select id="diType" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">
+              <option value="صيانة">صيانة</option>
+              <option value="بيع">بيع</option>
+              <option value="صيانة + بيع وتركيب">صيانة + بيع وتركيب</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">قطع الغيار المستخدمة وتفاصيل الشغل:</label>
+            <textarea id="diParts" required rows="3" placeholder="مثال: تغيير باور سبلاي 12V + مصنعية صيانة..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">${r.notes || ''}</textarea>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">التكلفة النهائية (ج.م):</label>
+            <input id="diCost" type="number" required value="${r.finalCost || r.estCost || ''}" placeholder="المبلغ الإجمالي بالجنيه" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          </div>
+          <input id="diWarranty" placeholder="الضمان / ملاحظات (اختياري)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-2.5 rounded-xl">تأكيد التسليم وإصدار الفاتورة</button>
+        </form>
+      `);
+      document.getElementById('deliverInvForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const opType = document.getElementById('diType').value;
+        const parts = document.getElementById('diParts').value.trim();
+        const cost = Number(document.getElementById('diCost').value);
+        const warranty = document.getElementById('diWarranty').value.trim();
+
+        const invId = Date.now();
+        const invNo = 'INV-' + String(invId).slice(-5);
+        const inv = {
+          id: invId,
+          invNo,
+          date: new Date().toISOString().slice(0, 10),
+          client: r.client,
+          phone: r.phone,
+          itemsText: `[${opType}] ${r.service}\n${parts}`,
+          subtotal: cost,
+          taxPct: 0,
+          total: cost,
+          warranty,
+          taxPdfName: '',
+          taxPdfData: ''
+        };
+
+        state.invoices.unshift(inv);
+        r.status = 'تم التسليم';
+        r.finalCost = cost;
+        r.opType = opType;
+        r.invoiceId = invId;
+        r.invoiceNo = invNo;
+        r.notes = parts;
+
+        saveState();
+        closeModal();
+        renderAll();
+
+        pushNotification('تم التسليم وإصدار فاتورة', `الفاتورة ${invNo} للعميل ${r.client} بمبلغ ${cost} ج.م`);
+        if (typeof logActivity === 'function') logActivity('تسليم وإصدار فاتورة', `تم تسليم طلب #${r.id} (${opType}) وإصدار ${invNo} بمبلغ ${cost} ج.م`);
+        if (typeof sbExec === 'function') {
+          sbExec(c => c.from('requests').update({ status: 'تم التسليم', notes: parts }).eq('id', r.id));
+          sbExec(c => c.from('invoices').insert([{
+            inv_no: inv.invNo, inv_date: inv.date, client: inv.client, phone: inv.phone,
+            items_text: inv.itemsText, subtotal: inv.subtotal, tax_pct: 0, total: inv.total, warranty: inv.warranty
+          }]));
+        }
+        showToast(`تم التسليم وإصدار الفاتورة ${invNo} بنجاح!`);
+      });
+    };
+
+    window.sendInvoiceAndRatingWa = function(reqId) {
+      const r = state.requests.find(x => x.id === reqId);
+      if (!r) return;
+      const amount = r.finalCost || r.estCost || 0;
+      const msg = `مرحباً ${r.client}، تم الانتهاء من طلبك رقم #${r.id} بنجاح. قيمة فاتورتك هي: ${amount} ج.م. يسعدنا تقييمك لخدمتنا من 1 إلى 5 نجوم، وشكراً لاختيارك الوطنية للأنظمة الحديثة!`;
+      if (typeof logActivity === 'function') logActivity('إرسال فاتورة وتقييم للعميل', `واتساب فاتورة ${amount} ج.م + طلب تقييم للعميل ${r.client}`);
+      window.open(waUrl(r.phone, msg), '_blank', 'noopener');
+    };
+
+    // Enhance Request Cards with Quote, Deliver & Invoice, View Invoice, and Invoice+Rating WA
+    const _prevRenderReq5 = renderRequests;
+    renderRequests = function() {
+      _prevRenderReq5();
+      const cards = document.querySelectorAll('#requestsList > div');
+      const q = document.getElementById('reqSearchInput').value.trim().toLowerCase();
+      const st = document.getElementById('reqStatusFilter').value;
+      const filtered = state.requests.filter(r => {
+        const matchQ = !q || r.client.toLowerCase().includes(q) || r.address.toLowerCase().includes(q) || r.service.toLowerCase().includes(q) || r.notes.toLowerCase().includes(q);
+        const matchSt = st === 'all' || r.status === st;
+        return matchQ && matchSt;
+      });
+
+      cards.forEach((card, idx) => {
+        const r = filtered[idx];
+        if (!r) return;
+        const infoDiv = card.querySelector('.text-xs.text-slate-300');
+        if (infoDiv && !infoDiv.querySelector('.cost-badge-info')) {
+          const cDiv = document.createElement('div');
+          cDiv.className = 'cost-badge-info space-y-0.5 pt-1';
+          if (r.estCost) cDiv.innerHTML += `<p><span class="text-slate-400">التكلفة التقديرية:</span> <b class="text-sky-300">${r.estCost} ج.م</b></p>`;
+          if (r.finalCost) cDiv.innerHTML += `<p><span class="text-slate-400">الفاتورة النهائية (${r.opType || 'خدمة'}):</span> <b class="text-emerald-400">${r.finalCost} ج.م</b></p>`;
+          infoDiv.appendChild(cDiv);
+        }
+
+        const suite = card.querySelector('.wa-suite');
+        if (suite && !suite.querySelector('.inv-flow-btns')) {
+          const box = document.createElement('div');
+          box.className = 'inv-flow-btns w-full flex flex-wrap items-center gap-1.5 pt-1.5';
+          box.innerHTML = `
+            <button type="button" onclick="openQuoteModal(${r.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-cyan-600/20 text-cyan-300 border border-cyan-500/30 font-bold hover:bg-cyan-600/35">عرض سعر وموافقة</button>
+            <button type="button" onclick="openDeliverAndInvoiceModal(${r.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-500">تسليم وإصدار فاتورة</button>
+            ${r.invoiceId ? `<button type="button" onclick="printInvoiceModal(${r.invoiceId})" class="text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">عرض الفاتورة (${r.invoiceNo || ''})</button>` : ''}
+            ${r.finalCost ? `<button type="button" onclick="sendInvoiceAndRatingWa(${r.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-200 border border-rose-500/30 font-bold hover:bg-rose-500/30">واتساب الفاتورة والتقييم</button>` : ''}
+          `;
+          suite.appendChild(box);
+        }
+      });
+    };
+
+    renderAll();
+  </script>
 </body>
 </html>
