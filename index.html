@@ -33,7 +33,7 @@
     }
   </style>
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icon.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <meta name="theme-color" content="#0ea5e9" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
 </head>
@@ -3050,6 +3050,79 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
     };
 
     renderAll();
+  </script>
+
+  <script>
+    // ---------- PASSWORD-PROTECTED RESET & WIPE GUARD ----------
+    if (!state.masterResetPass) state.masterResetPass = '9999';
+
+    function requireResetPassword(actionTitle, onSuccess) {
+      openModal(actionTitle, `
+        <form id="masterResetForm" class="space-y-3 text-xs text-slate-300">
+          <p class="text-rose-300 font-semibold">⚠️ تحذير: هذا الإجراء يمسح بيانات من التطبيق. أدخل كلمة مرور التصفير للمتابعة:</p>
+          <input id="mrPassInput" type="password" required placeholder="أدخل كلمة مرور التصفير..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-center text-white" />
+          <p id="mrErr" class="hidden text-rose-400 font-bold text-center">كلمة المرور غير صحيحة</p>
+          <button type="submit" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold py-2.5 rounded-xl">تأكيد وتنفيذ</button>
+        </form>
+      `);
+      document.getElementById('masterResetForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = document.getElementById('mrPassInput').value;
+        if (val === state.masterResetPass) {
+          closeModal();
+          onSuccess();
+        } else {
+          document.getElementById('mrErr').classList.remove('hidden');
+        }
+      });
+    }
+
+    // Replace clearDemoBtn and resetDemoBtn listeners with password-protected versions
+    const oldClear = document.getElementById('clearDemoBtn');
+    if (oldClear) {
+      const newClear = oldClear.cloneNode(true);
+      oldClear.replaceWith(newClear);
+      newClear.addEventListener('click', () => {
+        requireResetPassword('تصفير بيانات التجربة (محمي بكلمة مرور)', () => {
+          state.requests = [];
+          state.sales = [];
+          state.inventory = [];
+          state.transactions = [];
+          state.priceItems = [];
+          state.catalogs = [];
+          saveState();
+          renderAll();
+          if (typeof logActivity === 'function') logActivity('تصفير بيانات التجربة', 'تم مسح بيانات التجربة بعد التحقق من كلمة المرور');
+          showToast('تم تصفير بيانات التجربة بنجاح');
+        });
+      });
+    }
+
+    const oldReset = document.getElementById('resetDemoBtn');
+    if (oldReset) {
+      const newReset = oldReset.cloneNode(true);
+      oldReset.replaceWith(newReset);
+      newReset.addEventListener('click', () => {
+        requireResetPassword('استعادة البيانات الافتراضية (محمي بكلمة مرور)', () => {
+          state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+          saveState();
+          renderAll();
+          showToast('تمت استعادة البيانات الافتراضية');
+        });
+      });
+    }
+
+    // Hide reset buttons completely for eng_manager
+    const _origPermsReset = applyUserPermissions;
+    applyUserPermissions = function() {
+      _origPermsReset();
+      const canReset = state.currentUser === 'CEO' || state.currentUser === 'assistant';
+      const cBtn = document.getElementById('clearDemoBtn');
+      const rBtn = document.getElementById('resetDemoBtn');
+      if (cBtn) cBtn.classList.toggle('hidden', !canReset);
+      if (rBtn) rBtn.classList.toggle('hidden', !canReset);
+    };
+    applyUserPermissions();
   </script>
   <script>
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
