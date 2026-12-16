@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap');
     :root {
@@ -32,10 +33,11 @@
       color: #ffffff;
     }
   </style>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icon-192.png" />
-  <meta name="theme-color" content="#0ea5e9" />
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#060b16" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
 </head>
 <body class="min-h-screen flex flex-col md:flex-row relative overflow-x-hidden">
 
@@ -288,12 +290,33 @@
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute right-3 top-3"></i>
           <input id="salesSearchInput" type="text" placeholder="ابحث باسم العميل، رقم التتبع، الصنف، أو المكان..." class="w-full bg-slate-900/90 border border-slate-700/80 rounded-xl pr-9 pl-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500" />
         </div>
+        <select id="salesAudienceFilter" class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500">
+          <option value="all">كل الأقسام (عملاء + تجار)</option>
+          <option value="عملاء">مبيعات الأشخاص العاديين (عملاء)</option>
+          <option value="تجار">مبيعات التجار (جملة / شغل)</option>
+        </select>
         <select id="salesTypeFilter" class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500">
           <option value="all">كل الأنواع</option>
           <option value="مبيعات فقط">مبيعات فقط</option>
           <option value="مبيعات + تركيب">مبيعات + تركيب</option>
           <option value="تركيب فقط">تركيب فقط</option>
         </select>
+      </div>
+
+      <!-- Quick Sell Catalog / Inventory Price Shelf inside Sales -->
+      <div class="glass-card rounded-2xl p-4 space-y-3 border border-emerald-500/25">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-white">أسعار البيع الجاهزة من الكتالوج والمخازن</h3>
+            <p class="text-[11px] text-slate-400">اختر قسم البيع (عملاء أو تجار) واضغط "بيع الآن" على أي منتج لتعبئة الفاتورة بسعره</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" data-sale-mode="عملاء" class="sale-mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">أسعار العملاء (+ربح)</button>
+            <button type="button" id="saleModeTraderBtn" data-sale-mode="تجار" class="sale-mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300">أسعار التجار (تكلفة الكتالوج)</button>
+          </div>
+        </div>
+        <input id="salesCatalogQuickSearch" type="text" placeholder="ابحث في منتجات الكتالوج والمخازن بالاسم أو التاجر..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+        <div id="salesCatalogShelf" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto"></div>
       </div>
 
       <div id="salesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
@@ -405,12 +428,28 @@
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 class="text-xl font-extrabold text-white">المخزن والبضاعة</h2>
-          <p class="text-xs text-slate-400">متابعة الأرصدة المتاحة في المخازن وتحديث الكميات</p>
+          <p class="text-xs text-slate-400">فصل مخزن التجار (أسعار الشغل) عن مخزن المبيعات (أسعار العملاء) مع تسعير تلقائي</p>
         </div>
-        <button type="button" id="openNewInvBtn" class="inline-flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold px-4 py-2.5 rounded-xl transition">
-          <i data-lucide="plus" class="w-4 h-4"></i>
-          <span>إضافة صنف للمخزن</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="openTransferToSalesBtn" onclick="openBulkTransferToSalesModal()" class="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-xl transition">
+            <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
+            <span>تحويل من التجار لمخزن المبيعات (+%)</span>
+          </button>
+          <button type="button" id="openNewInvBtn" class="inline-flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>إضافة صنف للمخزن</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Warehouse Filter Tabs -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/70 border border-slate-800 rounded-2xl p-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" data-wh="all" class="wh-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 text-white transition">كل المخازن</button>
+          <button type="button" data-wh="sales" class="wh-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:text-white transition">مخزن المبيعات (للعملاء)</button>
+          <button type="button" id="whSupplierTabBtn" data-wh="supplier" class="wh-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:text-white transition">مخزن التجار (أسعار الشغل)</button>
+        </div>
+        <input id="whSearchInput" type="text" placeholder="بحث في المخزن..." class="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white w-full sm:w-52" />
       </div>
 
       <div class="glass-card rounded-2xl overflow-hidden">
@@ -419,10 +458,11 @@
             <thead class="bg-slate-900/95 text-sky-300 border-b border-slate-800">
               <tr>
                 <th class="py-3 px-4">الصنف</th>
-                <th class="py-3 px-4">التصنيف</th>
+                <th class="py-3 px-4">المخزن</th>
+                <th class="py-3 px-4">الأسعار (ج.م)</th>
                 <th class="py-3 px-4">الكمية المتاحة</th>
                 <th class="py-3 px-4">الحالة</th>
-                <th class="py-3 px-4 text-center">تعديل سريع</th>
+                <th class="py-3 px-4 text-center">تعديل / نقل</th>
               </tr>
             </thead>
             <tbody id="inventoryTableBody" class="divide-y divide-slate-800/70"></tbody>
@@ -1082,20 +1122,49 @@
     document.getElementById('pdfUploadInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      const supplierName = document.getElementById('catalogSupplierInput').value.trim() || 'غير محدد';
+      const preSup = document.getElementById('catalogSupplierInput').value.trim();
       const reader = new FileReader();
       reader.onload = () => {
-        state.catalogs.unshift({
-          id: Date.now(),
-          name: file.name,
-          supplier: supplierName,
-          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-          date: new Date().toISOString().slice(0, 10),
-          dataUrl: reader.result
-        });
-        saveState();
-        renderAll();
-        showToast(`تم رفع الكتالوج: ${file.name}`);
+        const dataUrl = reader.result;
+        const finishCatalogUpload = (supName) => {
+          const finalSup = (supName || '').trim() || 'غير محدد';
+          state.catalogs.unshift({
+            id: Date.now(),
+            name: file.name,
+            supplier: finalSup,
+            size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+            date: new Date().toISOString().slice(0, 10),
+            dataUrl
+          });
+          const newCatId = state.catalogs[0].id;
+          document.getElementById('catalogSupplierInput').value = '';
+          saveState();
+          renderAll();
+          showToast(`تم رفع الكتالوج (${finalSup}) — جاري استخراج الأصناف والأسعار...`);
+          setTimeout(() => { if (typeof extractCatalogModal === 'function') extractCatalogModal(newCatId); }, 150);
+        };
+
+        if (preSup) {
+          finishCatalogUpload(preSup);
+        } else {
+          const supOpts = (state.suppliers || []).map(s => `<option value="${s.name}">${s.name}</option>`).join('');
+          openModal('اكتب اسم التاجر للكتالوج', `
+            <form id="askCatSupForm" class="space-y-3 text-xs">
+              <p class="text-slate-300">الملف: <b class="text-white">${file.name}</b></p>
+              <label class="block text-sky-300 font-bold">اسم التاجر / الشركة (هيتكتب جنب الكتالوج وعلى كل منتجاته):</label>
+              <input id="askCatSupInput" list="catSupDatalist" required placeholder="مثال: win tech أو kimo store..." class="w-full bg-slate-900 border border-sky-500/50 rounded-xl px-3 py-2.5 text-white" />
+              <datalist id="catSupDatalist">${supOpts}</datalist>
+              <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl">حفظ اسم التاجر واستخراج المنتجات</button>
+            </form>
+          `);
+          setTimeout(() => document.getElementById('askCatSupInput')?.focus(), 80);
+          document.getElementById('askCatSupForm').addEventListener('submit', (ev) => {
+            ev.preventDefault();
+            const val = document.getElementById('askCatSupInput').value.trim();
+            closeModal();
+            finishCatalogUpload(val);
+          });
+        }
       };
       reader.readAsDataURL(file);
       e.target.value = '';
@@ -2006,11 +2075,16 @@ CREATE TABLE transactions (id bigint primary key generated always as identity, t
           }));
         }
         if (!saleRes.error && Array.isArray(saleRes.data)) {
-          state.sales = saleRes.data.map(s => ({
-            id: s.id, type: s.sale_type || 'مبيعات فقط', client: s.client || '', phone: s.phone || '',
-            location: s.location || '', item: s.item || '', qty: s.qty || 1, price: s.price || 0,
-            tracking: s.tracking || '', carrier: s.carrier || '', status: s.status || 'قيد التجهيز'
-          }));
+          const prevSalesMap = new Map(state.sales.map(x => [String(x.id), x]));
+          state.sales = saleRes.data.map(s => {
+            const loc = prevSalesMap.get(String(s.id));
+            return {
+              id: s.id, audience: s.audience || loc?.audience || 'عملاء',
+              type: s.sale_type || 'مبيعات فقط', client: s.client || '', phone: s.phone || '',
+              location: s.location || '', item: s.item || '', qty: s.qty || 1, price: s.price || 0,
+              tracking: s.tracking || '', carrier: s.carrier || '', status: s.status || 'قيد التجهيز'
+            };
+          });
         }
         if (!supRes.error && Array.isArray(supRes.data) && supRes.data.length) {
           state.suppliers = supRes.data;
@@ -2019,9 +2093,18 @@ CREATE TABLE transactions (id bigint primary key generated always as identity, t
           state.priceItems = priceRes.data;
         }
         if (!invRes.error && Array.isArray(invRes.data)) {
-          state.inventory = invRes.data.map(i => ({
-            id: i.id, name: i.name || '', category: i.category || '', qty: i.qty || 0, min: i.min_qty || 3
-          }));
+          const prevInvMap = new Map(state.inventory.map(x => [String(x.id), x]));
+          const prevInvByName = new Map(state.inventory.map(x => [(x.name || '').toLowerCase(), x]));
+          state.inventory = invRes.data.map(i => {
+            const loc = prevInvMap.get(String(i.id)) || prevInvByName.get((i.name || '').toLowerCase());
+            return {
+              id: i.id, name: i.name || '', category: i.category || '', qty: i.qty || 0, min: i.min_qty || 3,
+              warehouse_type: i.warehouse_type || loc?.warehouse_type || 'sales',
+              cost_price: Number(i.cost_price ?? loc?.cost_price ?? 0),
+              sell_price: Number(i.sell_price ?? loc?.sell_price ?? 0),
+              supplier: i.supplier || loc?.supplier || ''
+            };
+          });
         }
         if (!txRes.error && Array.isArray(txRes.data)) {
           state.transactions = txRes.data.map(t => ({
@@ -3339,8 +3422,893 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
     };
 
     renderCatalogs();
-  </script>
-  <script>
+
+    // ---------- PDF CATALOG EXTRACTION + SUPPLIER VS SALES WAREHOUSES (+% MARKUP) ----------
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    if (!state.activeWarehouseFilter) state.activeWarehouseFilter = 'all';
+
+    // Normalize existing inventory items to default warehouse_type = 'sales' if unset
+    state.inventory.forEach(it => {
+      if (!it.warehouse_type) it.warehouse_type = 'sales';
+    });
+
+    // Warehouse filter buttons
+    document.querySelectorAll('.wh-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeWarehouseFilter = btn.dataset.wh;
+        document.querySelectorAll('.wh-filter-btn').forEach(b => {
+          const active = b.dataset.wh === state.activeWarehouseFilter;
+          b.className = `wh-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold transition ${active ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'}`;
+        });
+        renderInventory();
+      });
+    });
+    const invSearchEl = document.getElementById('whSearchInput');
+    if (invSearchEl) invSearchEl.addEventListener('input', () => renderInventory());
+
+    // Add "استخراج للمخازن" button on each uploaded PDF card
+    const _origRenderCatalogsExtract = renderCatalogs;
+    renderCatalogs = function() {
+      _origRenderCatalogsExtract();
+      const filesBox = document.getElementById('catalogFilesList');
+      if (filesBox && state.catalogs.length) {
+        filesBox.querySelectorAll('button[onclick^="previewPdf("]').forEach(btn => {
+          const m = btn.getAttribute('onclick').match(/previewPdf\((\d+)\)/);
+          if (m && !btn.parentElement.querySelector('.extract-cat-btn')) {
+            const catId = m[1];
+            const extBtn = document.createElement('button');
+            extBtn.type = 'button';
+            extBtn.className = 'extract-cat-btn text-xs font-bold text-emerald-400 hover:text-emerald-300';
+            extBtn.textContent = 'استخراج الأسعار للمخازن';
+            extBtn.setAttribute('onclick', `extractCatalogModal(${catId})`);
+            btn.parentElement.insertBefore(extBtn, btn.nextSibling);
+          }
+        });
+      }
+    };
+
+    // Parse raw text lines into { name, price, category, qty }
+    function parseCatalogTextLines(lines, defaultCat) {
+      const parsed = [];
+      const seen = new Set();
+      lines.forEach(raw => {
+        const line = String(raw || '').replace(/\s+/g, ' ').trim();
+        if (line.length < 4) return;
+        // Skip obvious headers/page numbers/phones (11 digits starting with 01)
+        if (/^(page|صفحة|\d+\s*\/\s*\d+)$/i.test(line)) return;
+        // Match price numbers (e.g. 1,250 or 850 or 1250.50) not part of a 11-digit phone
+        const cleanForPhone = line.replace(/01[0125]\d{8}/g, '');
+        const numMatches = [...cleanForPhone.matchAll(/(?:^|[\s:\-|])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)(?=\s*(?:ج\.م|جم|جنيه|egp|le|\$|ر\.س|$|[\s\-|]))/gi)];
+        if (!numMatches.length) return;
+        const lastMatch = numMatches[numMatches.length - 1];
+        const priceNum = Number(lastMatch[1].replace(/,/g, ''));
+        if (!priceNum || priceNum < 5 || priceNum > 5000000) return;
+
+        let namePart = cleanForPhone.slice(0, lastMatch.index).trim();
+        if (namePart.length < 2) {
+          namePart = cleanForPhone.replace(lastMatch[0], '').trim();
+        }
+        namePart = namePart.replace(/[\-|:\.•]+$/g, '').replace(/^[\-|:\.•\d]+\s*/, '').trim();
+        if (namePart.length < 2) return;
+        const key = namePart.toLowerCase() + '_' + priceNum;
+        if (seen.has(key)) return;
+        seen.add(key);
+        parsed.push({ name: namePart.slice(0, 120), category: defaultCat || 'بضاعة كتالوج', price: priceNum, qty: 1, selected: true });
+      });
+      return parsed;
+    }
+
+    async function extractPdfLinesFromDataUrl(dataUrl) {
+      if (!window.pdfjsLib || !dataUrl) return [];
+      const base64 = dataUrl.split(',')[1];
+      if (!base64) return [];
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+      const allLines = [];
+      const maxPages = Math.min(pdf.numPages, 25);
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const rows = {};
+        content.items.forEach(item => {
+          const y = Math.round((item.transform ? item.transform[5] : 0) / 4) * 4;
+          if (!rows[y]) rows[y] = [];
+          rows[y].push({ x: item.transform ? item.transform[4] : 0, str: item.str });
+        });
+        Object.keys(rows).sort((a, b) => Number(b) - Number(a)).forEach(y => {
+          const text = rows[y].sort((a, b) => a.x - b.x).map(r => r.str).join(' ').trim();
+          if (text) allLines.push(text);
+        });
+      }
+      return allLines;
+    }
+
+    window.extractCatalogModal = async function(id) {
+      const cat = state.catalogs.find(c => c.id === id);
+      if (!cat) return;
+
+      openModal(`استخراج أصناف الكتالوج: ${cat.name}`, `
+        <div class="space-y-3 text-xs">
+          <div id="pdfExtractStatus" class="bg-sky-500/10 border border-sky-500/30 text-sky-300 rounded-xl p-2.5">
+            جاري قراءة ملف الـ PDF واستخراج أسماء البضاعة والأسعار...
+          </div>
+
+          <details class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+            <summary class="cursor-pointer font-bold text-slate-300">لصق أو تعديل نص الكتالوج يدوياً (لو الـ PDF عبارة عن صورة Scan)</summary>
+            <div class="mt-2 space-y-2">
+              <textarea id="manualCatPaste" rows="3" placeholder="اكتب أو الصق كل صنف وسعره في سطر، مثال:
+كاميرا هيك فيجن 2 ميجا - 850
+جهاز DVR 4 قناة - 1650" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2 text-white text-xs"></textarea>
+              <button type="button" id="parseManualCatBtn" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg">تحليل النص واستخراجه</button>
+            </div>
+          </details>
+
+          <div class="max-h-60 overflow-y-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-right text-xs">
+              <thead class="bg-slate-900 text-sky-300 sticky top-0">
+                <tr>
+                  <th class="p-2 text-center"><input id="catSelectAllChk" type="checkbox" checked /></th>
+                  <th class="p-2">اسم الصنف</th>
+                  <th class="p-2 w-24">الكمية</th>
+                  <th class="p-2 w-28">سعر التاجر (الشغل)</th>
+                  <th class="p-2 w-28 text-emerald-300">سعر البيع المتوقع</th>
+                </tr>
+              </thead>
+              <tbody id="catExtractRows" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+
+          <button type="button" id="addBlankExtractRowBtn" class="text-[11px] text-sky-400 hover:text-sky-300 font-bold">+ إضافة صف صنف يدوياً</button>
+
+          <!-- Target Warehouses & Markup Before Adding -->
+          <div class="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 space-y-2.5">
+            <label class="flex items-center gap-2 text-amber-300 font-bold">
+              <input id="impToSupplierWh" type="checkbox" checked class="w-4 h-4 accent-amber-500" />
+              <span>إضافة إلى مخزن التجار (أسعار الشغل / التكلفة) + قائمة الكتالوج</span>
+            </label>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+              <label class="flex items-center gap-2 text-emerald-300 font-bold">
+                <input id="impToSalesWh" type="checkbox" checked class="w-4 h-4 accent-emerald-500" />
+                <span>إضافة أيضاً لمخزن المبيعات (للعملاء)</span>
+              </label>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-300">نسبة الزيادة على الكتالوج قبل الإضافة (%):</span>
+                <input id="impMarkupPct" type="number" min="0" max="500" value="${state.profitMargin || 30}" class="w-20 bg-slate-950 border border-emerald-500/50 rounded-lg px-2 py-1 text-center text-white font-bold" />
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="confirmCatImportBtn" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">
+            حفظ وإضافة الأصناف المحددة للمخازن
+          </button>
+        </div>
+      `);
+
+      let extractedRows = [];
+
+      function renderExtractTable() {
+        const pct = Number(document.getElementById('impMarkupPct')?.value || 0);
+        const tbody = document.getElementById('catExtractRows');
+        if (!tbody) return;
+        if (!extractedRows.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400">لم يتم العثور على أسعار واضحة في هذا الملف — يمكنك لصق النص بالأعلى أو إضافة صف يدوياً.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = extractedRows.map((r, idx) => {
+          const sell = Math.round(Number(r.price || 0) * (1 + pct / 100));
+          return `
+            <tr class="hover:bg-slate-800/40">
+              <td class="p-1.5 text-center"><input type="checkbox" data-idx="${idx}" class="ext-row-chk" ${r.selected ? 'checked' : ''} /></td>
+              <td class="p-1.5"><input type="text" data-idx="${idx}" class="ext-row-name w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" value="${r.name.replace(/"/g, '&quot;')}" /></td>
+              <td class="p-1.5"><input type="number" min="1" data-idx="${idx}" class="ext-row-qty w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-center text-white" value="${r.qty}" /></td>
+              <td class="p-1.5"><input type="number" min="0" data-idx="${idx}" class="ext-row-price w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-center text-amber-300 font-bold" value="${r.price}" /></td>
+              <td class="p-1.5 text-center font-bold text-emerald-400">${sell} ج.م</td>
+            </tr>
+          `;
+        }).join('');
+
+        tbody.querySelectorAll('.ext-row-chk').forEach(el => el.addEventListener('change', e => { extractedRows[e.target.dataset.idx].selected = e.target.checked; }));
+        tbody.querySelectorAll('.ext-row-name').forEach(el => el.addEventListener('input', e => { extractedRows[e.target.dataset.idx].name = e.target.value; }));
+        tbody.querySelectorAll('.ext-row-qty').forEach(el => el.addEventListener('input', e => { extractedRows[e.target.dataset.idx].qty = Number(e.target.value || 1); }));
+        tbody.querySelectorAll('.ext-row-price').forEach(el => el.addEventListener('input', e => {
+          extractedRows[e.target.dataset.idx].price = Number(e.target.value || 0);
+          renderExtractTable();
+        }));
+      }
+
+      document.getElementById('impMarkupPct').addEventListener('input', renderExtractTable);
+      document.getElementById('catSelectAllChk').addEventListener('change', e => {
+        extractedRows.forEach(r => r.selected = e.target.checked);
+        renderExtractTable();
+      });
+      document.getElementById('addBlankExtractRowBtn').addEventListener('click', () => {
+        extractedRows.push({ name: 'صنف جديد', category: cat.supplier || 'كتالوج', price: 0, qty: 1, selected: true });
+        renderExtractTable();
+      });
+      document.getElementById('parseManualCatBtn').addEventListener('click', () => {
+        const txt = document.getElementById('manualCatPaste').value.split(/\r?\n/);
+        const items = parseCatalogTextLines(txt, cat.supplier || 'كتالوج');
+        if (items.length) {
+          extractedRows = items;
+          document.getElementById('pdfExtractStatus').textContent = `تم استخراج ${items.length} صنف من النص المدخل بنجاح.`;
+          renderExtractTable();
+        } else {
+          showToast('تأكد من كتابة اسم الصنف والسعر في نفس السطر');
+        }
+      });
+
+      document.getElementById('confirmCatImportBtn').addEventListener('click', () => {
+        const addSupplier = document.getElementById('impToSupplierWh').checked;
+        const addSales = document.getElementById('impToSalesWh').checked;
+        const pct = Math.max(0, Number(document.getElementById('impMarkupPct').value || 0));
+        const chosen = extractedRows.filter(r => r.selected && r.name.trim());
+        if (!chosen.length) { showToast('اختر صنف واحد على الأقل'); return; }
+
+        state.profitMargin = pct;
+        const marginInp = document.getElementById('profitMarginInput');
+        if (marginInp) marginInp.value = pct;
+
+        chosen.forEach(r => {
+          const cost = Number(r.price || 0);
+          const sell = Math.round(cost * (1 + pct / 100));
+          const qty = Math.max(1, Number(r.qty || 1));
+          const itemCat = r.category || cat.supplier || 'كتالوج';
+
+          // Add to Catalog priceItems
+          const existPrice = state.priceItems.find(p => p.name.toLowerCase() === r.name.trim().toLowerCase() && p.supplier === (cat.supplier || 'عام'));
+          if (existPrice) {
+            existPrice.price = cost;
+          } else {
+            const pObj = { id: Date.now() + Math.floor(Math.random() * 10000), name: r.name.trim(), category: itemCat, supplier: cat.supplier || 'عام', price: cost };
+            state.priceItems.unshift(pObj);
+            if (typeof sbExec === 'function') sbExec(c => c.from('price_items').insert([{ name: pObj.name, category: pObj.category, supplier: pObj.supplier, price: pObj.price }]));
+          }
+
+          // Add to Supplier Warehouse (مخزن التجار)
+          if (addSupplier) {
+            const exSup = state.inventory.find(i => i.name.toLowerCase() === r.name.trim().toLowerCase() && i.warehouse_type === 'supplier');
+            if (exSup) {
+              exSup.qty += qty;
+              exSup.cost_price = cost;
+              exSup.sell_price = sell;
+              exSup.supplier = cat.supplier || 'عام';
+            } else {
+              const sObj = { id: Date.now() + Math.floor(Math.random() * 10000), name: r.name.trim(), category: itemCat, qty, min: 2, warehouse_type: 'supplier', cost_price: cost, sell_price: sell, supplier: cat.supplier || 'عام' };
+              state.inventory.unshift(sObj);
+              if (typeof sbExec === 'function') sbExec(c => c.from('inventory').insert([{ name: sObj.name, category: sObj.category, qty: sObj.qty, min_qty: sObj.min }]));
+            }
+          }
+
+          // Add to Sales Warehouse (مخزن المبيعات) with +% markup
+          if (addSales) {
+            const exSales = state.inventory.find(i => i.name.toLowerCase() === r.name.trim().toLowerCase() && (i.warehouse_type === 'sales' || !i.warehouse_type));
+            if (exSales) {
+              exSales.qty += qty;
+              exSales.warehouse_type = 'sales';
+              exSales.cost_price = cost;
+              exSales.sell_price = sell;
+              exSales.supplier = cat.supplier || 'عام';
+            } else {
+              const mObj = { id: Date.now() + Math.floor(Math.random() * 10000), name: r.name.trim(), category: itemCat, qty, min: 2, warehouse_type: 'sales', cost_price: cost, sell_price: sell, supplier: cat.supplier || 'عام' };
+              state.inventory.unshift(mObj);
+              if (typeof sbExec === 'function') sbExec(c => c.from('inventory').insert([{ name: mObj.name, category: mObj.category, qty: mObj.qty, min_qty: mObj.min }]));
+            }
+          }
+        });
+
+        saveState();
+        closeModal();
+        renderCatalogs();
+        renderInventory();
+        if (typeof renderSales === 'function') renderSales();
+        if (typeof logActivity === 'function') logActivity('استيراد كتالوج للمخازن', `${cat.name}: ${chosen.length} صنف (زيادة المبيعات: +${pct}%)`);
+        showToast(`تم استيراد ${chosen.length} صنف للمخازن بنجاح`);
+      });
+
+      // Run PDF text extraction
+      try {
+        const lines = await extractPdfLinesFromDataUrl(cat.dataUrl);
+        extractedRows = parseCatalogTextLines(lines, cat.supplier || 'كتالوج');
+        const st = document.getElementById('pdfExtractStatus');
+        if (st) {
+          st.textContent = extractedRows.length
+            ? `تم استخراج ${extractedRows.length} صنف وسعر من الـ PDF — راجعهم واضبط نسبة الزيادة قبل الحفظ.`
+            : 'ملف الـ PDF لا يحتوي على نص قابل للقراءة المباشرة (قد يكون صورة Scan) — الصق النص بالأعلى أو أضف الأصناف يدوياً.';
+        }
+        renderExtractTable();
+      } catch (err) {
+        const st = document.getElementById('pdfExtractStatus');
+        if (st) st.textContent = 'تعذر قراءة PDF تلقائياً — يمكنك لصق النص بالأعلى أو إضافة الأصناف يدوياً.';
+        renderExtractTable();
+      }
+    };
+
+    // Bulk or single transfer from Supplier Warehouse -> Sales Warehouse with % Markup
+    window.openBulkTransferToSalesModal = function(singleItemId) {
+      const canSeeCost = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      if (!canSeeCost) { showToast('هذا الإجراء متاح للإدارة فقط'); return; }
+      const supplierItems = singleItemId
+        ? state.inventory.filter(i => i.id === singleItemId)
+        : state.inventory.filter(i => i.warehouse_type === 'supplier');
+
+      if (!supplierItems.length) {
+        showToast('لا توجد أصناف في مخزن التجار حالياً — استورد من الكتالوج أو أضف لمخزن التجار أولاً');
+        return;
+      }
+
+      openModal('تحويل لمخزن المبيعات (تحديد نسبة الربح)', `
+        <div class="space-y-3 text-xs">
+          <div class="bg-slate-900 border border-emerald-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-emerald-300">نسبة الزيادة على أسعار التجار (%):</span>
+            <input id="transferMarkupPct" type="number" min="0" max="500" value="${state.profitMargin || 30}" class="w-24 bg-slate-950 border border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-center text-white font-bold" />
+          </div>
+          <div class="max-h-60 overflow-y-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-right text-xs">
+              <thead class="bg-slate-900 text-sky-300">
+                <tr>
+                  <th class="p-2 text-center">اختيار</th>
+                  <th class="p-2">الصنف</th>
+                  <th class="p-2">الكمية</th>
+                  <th class="p-2">سعر التاجر</th>
+                  <th class="p-2 text-emerald-300">سعر البيع الجديد</th>
+                </tr>
+              </thead>
+              <tbody id="transferRowsBody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+          <button type="button" id="confirmTransferSalesBtn" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">تأكيد الإضافة لمخزن المبيعات</button>
+        </div>
+      `);
+
+      const selection = supplierItems.map(i => ({ item: i, checked: true }));
+      function drawTransferRows() {
+        const pct = Math.max(0, Number(document.getElementById('transferMarkupPct')?.value || 0));
+        const tbody = document.getElementById('transferRowsBody');
+        tbody.innerHTML = selection.map((s, idx) => {
+          const cost = Number(s.item.cost_price || 0);
+          const sell = Math.round(cost * (1 + pct / 100));
+          return `
+            <tr>
+              <td class="p-2 text-center"><input type="checkbox" data-idx="${idx}" class="tr-chk" ${s.checked ? 'checked' : ''} /></td>
+              <td class="p-2 font-bold text-white">${s.item.name}</td>
+              <td class="p-2">${s.item.qty}</td>
+              <td class="p-2 text-amber-300">${cost} ج.م</td>
+              <td class="p-2 text-emerald-400 font-bold">${sell} ج.م</td>
+            </tr>
+          `;
+        }).join('');
+        tbody.querySelectorAll('.tr-chk').forEach(el => el.addEventListener('change', e => { selection[e.target.dataset.idx].checked = e.target.checked; }));
+      }
+      drawTransferRows();
+      document.getElementById('transferMarkupPct').addEventListener('input', drawTransferRows);
+      document.getElementById('confirmTransferSalesBtn').addEventListener('click', () => {
+        const pct = Math.max(0, Number(document.getElementById('transferMarkupPct').value || 0));
+        const picked = selection.filter(s => s.checked);
+        if (!picked.length) return;
+        state.profitMargin = pct;
+        picked.forEach(({ item }) => {
+          const cost = Number(item.cost_price || 0);
+          const sell = Math.round(cost * (1 + pct / 100));
+          const ex = state.inventory.find(i => i.name.toLowerCase() === item.name.toLowerCase() && (i.warehouse_type === 'sales' || !i.warehouse_type));
+          if (ex) {
+            ex.qty += item.qty;
+            ex.warehouse_type = 'sales';
+            ex.cost_price = cost;
+            ex.sell_price = sell;
+          } else {
+            state.inventory.unshift({
+              id: Date.now() + Math.floor(Math.random() * 10000),
+              name: item.name, category: item.category, qty: item.qty, min: item.min || 2,
+              warehouse_type: 'sales', cost_price: cost, sell_price: sell, supplier: item.supplier || ''
+            });
+          }
+        });
+        saveState();
+        closeModal();
+        renderInventory();
+        if (typeof logActivity === 'function') logActivity('تحويل لمخزن المبيعات', `تحويل ${picked.length} صنف بنسبة ربح +${pct}%`);
+        showToast(`تمت إضافة ${picked.length} صنف إلى مخزن المبيعات بنسبة +${pct}%`);
+      });
+    };
+
+    // Override renderInventory to show Dual Warehouses + Cost/Sell Prices + Transfer button
+    renderInventory = function() {
+      const canSeeCost = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const supTabBtn = document.getElementById('whSupplierTabBtn');
+      const bulkTrBtn = document.getElementById('openTransferToSalesBtn');
+      if (supTabBtn) supTabBtn.classList.toggle('hidden', !canSeeCost);
+      if (bulkTrBtn) bulkTrBtn.classList.toggle('hidden', !canSeeCost);
+
+      if (!canSeeCost && state.activeWarehouseFilter === 'supplier') {
+        state.activeWarehouseFilter = 'sales';
+      }
+
+      const q = (document.getElementById('whSearchInput')?.value || '').trim().toLowerCase();
+      const filtered = state.inventory.filter(item => {
+        const wh = item.warehouse_type || 'sales';
+        if (!canSeeCost && wh === 'supplier') return false;
+        if (state.activeWarehouseFilter !== 'all' && wh !== state.activeWarehouseFilter) return false;
+        if (q && !item.name.toLowerCase().includes(q) && !(item.category || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('inventoryTableBody');
+      if (!tbody) return;
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 text-xs">لا توجد أصناف مطابقة في هذا المخزن حالياً.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(item => {
+        const low = item.qty <= (item.min || 2);
+        const wh = item.warehouse_type || 'sales';
+        const isSup = wh === 'supplier';
+        const cost = Number(item.cost_price || 0);
+        const sell = Number(item.sell_price || (cost ? Math.round(cost * (1 + (state.profitMargin || 30) / 100)) : 0));
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="py-3 px-4">
+              <p class="font-bold text-white">${item.name}</p>
+              <p class="text-[11px] text-slate-400">${item.category || ''}${item.supplier ? ' • ' + item.supplier : ''}</p>
+            </td>
+            <td class="py-3 px-4">
+              <span class="text-[11px] px-2 py-0.5 rounded-full font-bold ${isSup ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}">
+                ${isSup ? 'مخزن التجار' : 'مخزن المبيعات'}
+              </span>
+            </td>
+            <td class="py-3 px-4 text-xs">
+              ${isSup
+                ? (canSeeCost ? (cost ? `<b class="text-amber-300">شغل/تاجر: ${cost} ج.م</b>` : '<span class="text-slate-500">—</span>') : '<span class="text-slate-500">محجوب</span>')
+                : (sell ? `<b class="text-emerald-400">بيع للعميل: ${sell} ج.م</b>` : '<span class="text-slate-500">—</span>')}
+            </td>
+            <td class="py-3 px-4 font-bold text-white">${item.qty}</td>
+            <td class="py-3 px-4">
+              <span class="text-[11px] px-2 py-0.5 rounded-full font-bold ${low ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}">
+                ${low ? 'نواقص' : 'متاح'}
+              </span>
+            </td>
+            <td class="py-3 px-4 text-center space-x-1 space-x-reverse whitespace-nowrap">
+              <button type="button" onclick="adjustInv(${item.id}, 1)" class="px-2 py-1 rounded bg-emerald-600/30 text-emerald-300 font-bold text-xs">+1</button>
+              <button type="button" onclick="adjustInv(${item.id}, -1)" class="px-2 py-1 rounded bg-rose-600/30 text-rose-300 font-bold text-xs">-1</button>
+              ${isSup && canSeeCost ? `<button type="button" onclick="openBulkTransferToSalesModal(${item.id})" class="px-2 py-1 rounded bg-sky-600/30 text-sky-300 font-bold text-[11px]">للمبيعات</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    };
+
+    // Update manual addPriceToInventory to ask or put in supplier warehouse cleanly
+    const _origAddPriceToInv = window.addPriceToInventory;
+    window.addPriceToInventory = function(id) {
+      const item = state.priceItems.find(x => x.id === id);
+      if (!item) return;
+      openModal(`إضافة "${item.name}" للمخزن`, `
+        <form id="priceToInvForm" class="space-y-3 text-xs">
+          <div class="bg-slate-900 rounded-xl p-3 border border-slate-800">
+            <p class="text-slate-400">سعر التاجر (الشغل): <b class="text-amber-300">${item.price} ج.م</b></p>
+          </div>
+          <label class="block text-slate-300 font-bold">اختر المخزن المستهدف:</label>
+          <select id="ptiWarehouse" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">
+            <option value="both">مخزن التجار + مخزن المبيعات معاً</option>
+            <option value="supplier">مخزن التجار فقط (أسعار الشغل)</option>
+            <option value="sales">مخزن المبيعات فقط (للعملاء)</option>
+          </select>
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-emerald-300 font-bold">نسبة الزيادة لمخزن المبيعات (%):</label>
+            <input id="ptiPct" type="number" min="0" max="500" value="${state.profitMargin || 30}" class="w-24 bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-1.5 text-center text-white font-bold" />
+          </div>
+          <input id="ptiQty" type="number" min="1" value="1" placeholder="الكمية" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">تأكيد الإضافة للمخزن</button>
+        </form>
+      `);
+      document.getElementById('priceToInvForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const whChoice = document.getElementById('ptiWarehouse').value;
+        const pct = Math.max(0, Number(document.getElementById('ptiPct').value || 0));
+        const qty = Math.max(1, Number(document.getElementById('ptiQty').value || 1));
+        const sell = Math.round(Number(item.price || 0) * (1 + pct / 100));
+
+        const targets = whChoice === 'both' ? ['supplier', 'sales'] : [whChoice];
+        targets.forEach(wh => {
+          const ex = state.inventory.find(i => i.name.toLowerCase() === item.name.toLowerCase() && (i.warehouse_type || 'sales') === wh);
+          if (ex) {
+            ex.qty += qty;
+            ex.cost_price = item.price;
+            ex.sell_price = sell;
+          } else {
+            state.inventory.unshift({
+              id: Date.now() + Math.floor(Math.random() * 10000),
+              name: item.name, category: item.category, qty, min: 2,
+              warehouse_type: wh, cost_price: item.price, sell_price: sell, supplier: item.supplier || ''
+            });
+          }
+        });
+        saveState();
+        closeModal();
+        renderInventory();
+        showToast(`تمت إضافة "${item.name}" بنجاح`);
+      });
+    };
+
+    renderCatalogs();
+    renderInventory();
+
+    // ---------- SALES AUDIENCE (عملاء vs تجار) + DIRECT CATALOG & WAREHOUSE SEARCH ----------
+    document.getElementById('salesAudienceFilter')?.addEventListener('change', () => renderSales());
+
+    const _origRenderSalesAud = renderSales;
+    renderSales = function() {
+      const badge = document.getElementById('badgeSales');
+      if (badge) badge.textContent = state.sales.length;
+
+      const q = (document.getElementById('salesSearchInput')?.value || '').trim().toLowerCase();
+      const tp = document.getElementById('salesTypeFilter')?.value || 'all';
+      const aud = document.getElementById('salesAudienceFilter')?.value || 'all';
+      const list = document.getElementById('salesList');
+      if (!list) return;
+
+      const filtered = state.sales.filter(s => {
+        const sAud = s.audience || 'عملاء';
+        const matchQ = !q || s.client.toLowerCase().includes(q) || s.location.toLowerCase().includes(q) || s.item.toLowerCase().includes(q) || (s.tracking || '').toLowerCase().includes(q);
+        const matchT = tp === 'all' || s.type === tp;
+        const matchA = aud === 'all' || sAud === aud;
+        return matchQ && matchT && matchA;
+      });
+
+      if (!filtered.length) {
+        list.innerHTML = `<div class="col-span-full glass-card rounded-2xl p-8 text-center text-slate-400 text-sm">لا توجد عمليات مبيعات مطابقة في هذا القسم.</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map(s => {
+        const sAud = s.audience || 'عملاء';
+        const isTrader = sAud === 'تجار';
+        const typeColor = s.type === 'مبيعات فقط' ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+          : s.type === 'مبيعات + تركيب' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+          : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30';
+        const audBadge = isTrader
+          ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">مبيعات تجار</span>'
+          : '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">مبيعات عملاء</span>';
+        return `
+          <div class="glass-card rounded-2xl p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <h3 class="font-bold text-white text-base">${s.client}</h3>
+                    ${audBadge}
+                  </div>
+                  <p class="text-xs text-emerald-400 font-semibold mt-0.5">${s.item} (الكمية: ${s.qty}) — ${Number(s.price).toLocaleString()} ج.م</p>
+                </div>
+                <span class="text-[11px] font-bold px-2.5 py-1 rounded-full border ${typeColor}">${s.type}</span>
+              </div>
+              <div class="text-xs text-slate-300 space-y-1">
+                <p><span class="text-slate-400">المكان:</span> ${s.location}</p>
+                <p><span class="text-slate-400">الهاتف:</span> <a href="tel:${s.phone}" class="text-sky-300 underline">${s.phone}</a></p>
+                <p><span class="text-slate-400">رقم تتبع الشحنة:</span> <span class="font-mono text-amber-300 font-bold">${s.tracking || 'بدون'}</span> (${s.carrier || 'مباشر'})</p>
+                <p><span class="text-slate-400">الحالة:</span> <b class="text-white">${s.status}</b></p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="updateSaleStatus(${s.id}, 'قيد التجهيز')" class="text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-amber-600 text-slate-200">قيد التجهيز</button>
+                <button type="button" onclick="updateSaleStatus(${s.id}, 'تم الشحن')" class="text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-sky-600 text-slate-200">تم الشحن</button>
+                <button type="button" onclick="updateSaleStatus(${s.id}, 'تم التسليم')" class="text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-emerald-600 text-slate-200">تم التسليم</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="editSaleModal(${s.id})" class="text-[11px] px-2 py-1 rounded-lg bg-sky-600/20 text-sky-300 border border-sky-500/30 font-bold">تعديل</button>
+                <button type="button" onclick="deleteSale(${s.id})" class="text-[11px] text-rose-400 font-semibold">حذف</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    };
+
+    // Replace openNewSaleBtn click handler to support Audience (عملاء vs تجار) + Catalog/Inventory Search
+    const oldSaleBtn = document.getElementById('openNewSaleBtn');
+    const newSaleBtn = oldSaleBtn.cloneNode(true);
+    oldSaleBtn.parentNode.replaceChild(newSaleBtn, oldSaleBtn);
+
+    newSaleBtn.addEventListener('click', () => {
+      const canSeeTrader = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      openModal('تسجيل عملية بيع / شحنة جديدة', `
+        <form id="newSaleForm" class="space-y-3 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] text-emerald-300 font-bold mb-1">قسم المبيعات:</label>
+              <select id="nsAudience" class="w-full bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-white font-bold">
+                <option value="عملاء">مبيعات أشخاص عاديين (عملاء)</option>
+                ${canSeeTrader ? '<option value="تجار">مبيعات تجار (أسعار شغل / جملة)</option>' : ''}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-sky-300 font-bold mb-1">نوع العملية:</label>
+              <select id="nsType" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">
+                <option value="مبيعات فقط">مبيعات فقط (بيع من المخزن / شحن)</option>
+                <option value="مبيعات + تركيب">مبيعات + تركيب</option>
+                <option value="تركيب فقط">تركيب فقط</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/90 border border-sky-500/30 rounded-xl p-2.5 space-y-2">
+            <label class="block text-[11px] text-sky-300 font-bold">بحث واختيار منتج من الكتالوج أو المخزن (يظهر السعر تلقائياً):</label>
+            <input id="nsCatalogSearch" type="text" placeholder="ابحث باسم المنتج أو التاجر..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white" />
+            <div id="nsCatalogResults" class="max-h-36 overflow-y-auto space-y-1"></div>
+          </div>
+
+          <input id="nsItem" required placeholder="اسم الصنف / البضاعة المختارة" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">الكمية:</label>
+              <input id="nsQty" type="number" required value="1" min="1" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-emerald-300 mb-1">السعر الإجمالي (قابل للزيادة أو الخصم):</label>
+              <input id="nsPrice" type="number" required placeholder="ج.م" class="w-full bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-emerald-300 font-bold" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="nsClient" required placeholder="اسم العميل / التاجر / المندوب" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <input id="nsPhone" required placeholder="رقم الهاتف" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          </div>
+          <input id="nsLoc" required placeholder="المكان / العنوان" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="nsTrack" placeholder="رقم تتبع الشحنة (اختياري)" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <input id="nsCarrier" placeholder="شركة الشحن / المندوب" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          </div>
+          <label class="flex items-center gap-2 text-xs text-slate-300">
+            <input id="nsDeductInv" type="checkbox" checked class="rounded" />
+            <span>خصم الكمية تلقائياً من المخزن (لو الصنف مسجل في المخزن)</span>
+          </label>
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">حفظ عملية البيع</button>
+        </form>
+      `);
+
+      let selectedUnitPrice = 0;
+
+      function buildProductCatalogPool() {
+        const pool = [];
+        const seen = new Set();
+        // 1. Inventory items
+        state.inventory.forEach(i => {
+          const wh = i.warehouse_type || 'sales';
+          const cost = Number(i.cost_price || 0);
+          const sell = Number(i.sell_price || (cost ? Math.round(cost * (1 + (state.profitMargin || 30) / 100)) : 0));
+          const key = i.name.toLowerCase() + '_' + wh;
+          if (!seen.has(key)) {
+            seen.add(key);
+            pool.push({
+              name: i.name,
+              supplier: i.supplier || 'المخزن',
+              source: wh === 'supplier' ? 'مخزن التجار' : 'مخزن المبيعات',
+              qty: i.qty,
+              costPrice: cost,
+              sellPrice: sell
+            });
+          }
+        });
+        // 2. Price list / Catalog items
+        state.priceItems.forEach(p => {
+          const cost = Number(p.price || 0);
+          const sell = Math.round(cost * (1 + (state.profitMargin || 30) / 100));
+          const key = p.name.toLowerCase() + '_cat_' + (p.supplier || '');
+          if (!seen.has(key)) {
+            seen.add(key);
+            pool.push({
+              name: p.name,
+              supplier: p.supplier || 'كتالوج',
+              source: 'كتالوج',
+              qty: null,
+              costPrice: cost,
+              sellPrice: sell
+            });
+          }
+        });
+        return pool;
+      }
+
+      function renderSaleCatalogResults() {
+        const aud = document.getElementById('nsAudience')?.value || 'عملاء';
+        const isTrader = aud === 'تجار';
+        const q = (document.getElementById('nsCatalogSearch')?.value || '').trim().toLowerCase();
+        const box = document.getElementById('nsCatalogResults');
+        if (!box) return;
+
+        const pool = buildProductCatalogPool().filter(p => {
+          if (!q) return true;
+          return p.name.toLowerCase().includes(q) || (p.supplier || '').toLowerCase().includes(q);
+        }).slice(0, 20);
+
+        if (!pool.length) {
+          box.innerHTML = '<p class="text-[11px] text-slate-400 p-2 text-center">لا توجد منتجات مطابقة — يمكنك كتابة اسم الصنف والسعر يدوياً بالأسفل.</p>';
+          return;
+        }
+
+        box.innerHTML = pool.map((p, idx) => {
+          const activePrice = isTrader ? (p.costPrice || p.sellPrice) : (p.sellPrice || p.costPrice);
+          return `
+            <button type="button" data-pidx="${idx}" class="ns-pick-prod w-full text-right flex items-center justify-between gap-2 bg-slate-950/80 hover:bg-sky-500/15 border border-slate-800 rounded-lg px-2.5 py-1.5 transition">
+              <div class="min-w-0">
+                <p class="font-bold text-white truncate">${p.name}</p>
+                <p class="text-[10px] text-slate-400">${p.source} • التاجر: <span class="text-sky-300">${p.supplier}</span>${p.qty !== null ? ` • متاح: ${p.qty}` : ''}</p>
+              </div>
+              <span class="shrink-0 font-bold text-emerald-400">${activePrice} ج.م</span>
+            </button>
+          `;
+        }).join('');
+
+        box.querySelectorAll('.ns-pick-prod').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const p = pool[Number(btn.dataset.pidx)];
+            if (!p) return;
+            const curAud = document.getElementById('nsAudience')?.value || 'عملاء';
+            const unit = curAud === 'تجار' ? (p.costPrice || p.sellPrice) : (p.sellPrice || p.costPrice);
+            selectedUnitPrice = Number(unit || 0);
+            document.getElementById('nsItem').value = p.name;
+            const qty = Math.max(1, Number(document.getElementById('nsQty').value || 1));
+            if (selectedUnitPrice) {
+              document.getElementById('nsPrice').value = selectedUnitPrice * qty;
+            }
+            showToast(`تم اختيار "${p.name}" بسعر ${selectedUnitPrice} ج.م للقطعة (يمكنك تعديل السعر)`);
+          });
+        });
+      }
+
+      renderSaleCatalogResults();
+      document.getElementById('nsCatalogSearch').addEventListener('input', renderSaleCatalogResults);
+      document.getElementById('nsAudience').addEventListener('change', () => {
+        renderSaleCatalogResults();
+      });
+      document.getElementById('nsQty').addEventListener('input', () => {
+        if (selectedUnitPrice > 0) {
+          const qty = Math.max(1, Number(document.getElementById('nsQty').value || 1));
+          document.getElementById('nsPrice').value = selectedUnitPrice * qty;
+        }
+      });
+
+      document.getElementById('newSaleForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const itemName = document.getElementById('nsItem').value.trim();
+        const qty = Number(document.getElementById('nsQty').value);
+        const deduct = document.getElementById('nsDeductInv').checked;
+        const audience = document.getElementById('nsAudience').value;
+
+        if (deduct) {
+          const targetWh = audience === 'تجار' ? 'supplier' : 'sales';
+          const invItem = state.inventory.find(i => i.name.toLowerCase() === itemName.toLowerCase() && (i.warehouse_type || 'sales') === targetWh)
+            || state.inventory.find(i => i.name.toLowerCase() === itemName.toLowerCase());
+          if (invItem) {
+            invItem.qty = Math.max(0, invItem.qty - qty);
+          }
+        }
+
+        const newSale = {
+          id: Date.now(),
+          audience,
+          type: document.getElementById('nsType').value,
+          client: document.getElementById('nsClient').value.trim(),
+          phone: document.getElementById('nsPhone').value.trim(),
+          location: document.getElementById('nsLoc').value.trim(),
+          item: itemName,
+          qty,
+          price: Number(document.getElementById('nsPrice').value),
+          tracking: document.getElementById('nsTrack').value.trim(),
+          carrier: document.getElementById('nsCarrier').value.trim(),
+          status: 'قيد التجهيز'
+        };
+        state.sales.unshift(newSale);
+        saveState();
+        closeModal();
+        renderAll();
+        if (typeof renderSales === 'function') renderSales();
+        if (typeof sbExec === 'function') {
+          sbExec(c => c.from('sales').insert([{
+            sale_type: newSale.type, client: newSale.client, phone: newSale.phone,
+            location: newSale.location, item: newSale.item, qty: newSale.qty,
+            price: newSale.price, tracking: newSale.tracking, carrier: newSale.carrier, status: newSale.status
+          }]));
+        }
+        showToast('تم تسجيل عملية البيع بنجاح');
+      });
+    });
+
+    renderSales();
+
+    // ---------- SALES CATALOG SHELF (عملاء بالزيادة vs تجار بسعر الكتالوج) ----------
+    if (!state.salePriceMode) state.salePriceMode = 'عملاء';
+
+    document.querySelectorAll('.sale-mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.salePriceMode = btn.dataset.saleMode;
+        document.querySelectorAll('.sale-mode-btn').forEach(b => {
+          const active = b.dataset.saleMode === state.salePriceMode;
+          b.className = `sale-mode-btn px-3 py-1.5 rounded-xl text-xs font-bold transition ${active ? (state.salePriceMode === 'تجار' ? 'bg-amber-600 text-white' : 'bg-emerald-600 text-white') : 'bg-slate-800 text-slate-300'}`;
+        });
+        renderSalesCatalogShelf();
+      });
+    });
+
+    document.getElementById('salesCatalogQuickSearch')?.addEventListener('input', () => renderSalesCatalogShelf());
+
+    window.quickSellCatalogShelfItem = function(name, price, audience) {
+      document.getElementById('openNewSaleBtn')?.click();
+      setTimeout(() => {
+        if (document.getElementById('nsAudience')) document.getElementById('nsAudience').value = audience;
+        if (document.getElementById('nsItem')) document.getElementById('nsItem').value = name;
+        if (document.getElementById('nsPrice')) document.getElementById('nsPrice').value = price;
+      }, 60);
+    };
+
+    function renderSalesCatalogShelf() {
+      const box = document.getElementById('salesCatalogShelf');
+      if (!box) return;
+      const canSeeTrader = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const traderBtn = document.getElementById('saleModeTraderBtn');
+      if (traderBtn) traderBtn.classList.toggle('hidden', !canSeeTrader);
+      if (!canSeeTrader && state.salePriceMode === 'تجار') state.salePriceMode = 'عملاء';
+
+      const isTrader = state.salePriceMode === 'تجار';
+      const q = (document.getElementById('salesCatalogQuickSearch')?.value || '').trim().toLowerCase();
+
+      const items = [];
+      const seen = new Set();
+      state.priceItems.forEach(p => {
+        const cost = Number(p.price || 0);
+        const sell = Math.round(cost * (1 + (state.profitMargin || 30) / 100));
+        const k = p.name.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          items.push({ name: p.name, supplier: p.supplier || 'كتالوج', cost, sell });
+        }
+      });
+      state.inventory.forEach(i => {
+        const cost = Number(i.cost_price || 0);
+        const sell = Number(i.sell_price || (cost ? Math.round(cost * (1 + (state.profitMargin || 30) / 100)) : 0));
+        const k = i.name.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          items.push({ name: i.name, supplier: i.supplier || 'المخزن', cost, sell });
+        }
+      });
+
+      const filtered = items.filter(it => !q || it.name.toLowerCase().includes(q) || it.supplier.toLowerCase().includes(q));
+      if (!filtered.length) {
+        box.innerHTML = '<div class="col-span-full text-center text-xs text-slate-400 py-4">استخرج أصناف من أي كتالوج PDF أو أضف للمخزن لتظهر أسعار البيع هنا فوراً.</div>';
+        return;
+      }
+
+      box.innerHTML = filtered.slice(0, 30).map(it => {
+        const shownPrice = isTrader ? (it.cost || it.sell) : (it.sell || it.cost);
+        const safeName = it.name.replace(/'/g, "\\'");
+        return `
+          <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-white truncate">${it.name}</p>
+              <p class="text-[10px] text-slate-400 truncate">التاجر: <span class="text-sky-300">${it.supplier}</span></p>
+              <p class="text-xs font-extrabold ${isTrader ? 'text-amber-300' : 'text-emerald-400'} mt-0.5">
+                ${isTrader ? 'سعر التاجر:' : 'سعر العميل:'} ${shownPrice} ج.م
+              </p>
+            </div>
+            <button type="button" onclick="quickSellCatalogShelfItem('${safeName}', ${shownPrice}, '${isTrader ? 'تجار' : 'عملاء'}')" class="shrink-0 px-2.5 py-1.5 rounded-lg ${isTrader ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'} text-white text-[11px] font-bold">بيع الآن</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    const _origRenderSalesWithShelf = renderSales;
+    renderSales = function() {
+      _origRenderSalesWithShelf();
+      renderSalesCatalogShelf();
+    };
+    renderSalesCatalogShelf();
+
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
