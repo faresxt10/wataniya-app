@@ -3124,6 +3124,222 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
     };
     applyUserPermissions();
   </script>
+
+  <script>
+    // ---------- BROADCAST NOTIFICATIONS TO ALL DEVICES (PC + MOBILE) ----------
+    function getReadNotifIds() {
+      try { return JSON.parse(localStorage.getItem('wataniya_read_notif_ids') || '[]'); } catch (e) { return []; }
+    }
+    function setReadNotifIds(ids) {
+      try { localStorage.setItem('wataniya_read_notif_ids', JSON.stringify(ids.slice(0, 100))); } catch (e) {}
+    }
+    function getAlertedNotifIds() {
+      try { return JSON.parse(localStorage.getItem('wataniya_alerted_notif_ids') || '[]'); } catch (e) { return []; }
+    }
+    function setAlertedNotifIds(ids) {
+      try { localStorage.setItem('wataniya_alerted_notif_ids', JSON.stringify(ids.slice(0, 100))); } catch (e) {}
+    }
+
+    async function fireDeviceNotification(title, body) {
+      playAlertSound();
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.getRegistration();
+            if (reg && reg.showNotification) {
+              await reg.showNotification(title, { body, icon: 'icon-192.png', badge: 'icon-192.png', vibrate: [200, 100, 200] });
+              return;
+            }
+          }
+          new Notification(title, { body });
+        }
+      } catch (e) {}
+    }
+
+    // Override syncFromSupabase notification handling so each device tracks its own read/alerted state
+    const _origSyncMultiNotif = syncFromSupabase;
+    syncFromSupabase = async function() {
+      await _origSyncMultiNotif();
+      const readIds = new Set(getReadNotifIds());
+      const alertedIds = new Set(getAlertedNotifIds());
+      let hasNewForThisDevice = false;
+      let newestItem = null;
+
+      (state.notifications || []).forEach(n => {
+        n.read = readIds.has(n.id);
+        if (!alertedIds.has(n.id)) {
+          alertedIds.add(n.id);
+          hasNewForThisDevice = true;
+          if (!newestItem) newestItem = n;
+        }
+      });
+
+      if (hasNewForThisDevice && newestItem) {
+        setAlertedNotifIds(Array.from(alertedIds));
+        fireDeviceNotification(newestItem.title, newestItem.body);
+        showToast(`🔔 ${newestItem.title}: ${newestItem.body}`);
+      }
+      updateNotifBadges();
+    };
+
+    // Mark all read ONLY for this device (does not affect other users/phones)
+    const _origOpenNotifsModal = openNotificationsModal;
+    openNotificationsModal = function() {
+      _origOpenNotifsModal();
+      const markBtn = document.getElementById('markAllReadBtn');
+      if (markBtn) {
+        const clone = markBtn.cloneNode(true);
+        markBtn.replaceWith(clone);
+        clone.addEventListener('click', () => {
+          const allIds = (state.notifications || []).map(n => n.id);
+          setReadNotifIds(allIds);
+          state.notifications.forEach(n => n.read = true);
+          saveState();
+          updateNotifBadges();
+          closeModal();
+        });
+      }
+    };
+
+    // Reliable 10-second polling fallback so Mobile & PC ALWAYS receive updates even if WebSocket sleeps
+    setInterval(() => {
+      if (sb && document.visibilityState !== 'hidden') {
+        syncFromSupabase();
+      }
+    }, 10000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && sb) {
+        syncFromSupabase();
+      }
+    });
+  </script>
+
+  <script>
+    // ---------- SUPPLIER COST + PROFIT MARGIN % -> CLIENT SELLING CATALOG ----------
+    if (state.profitMargin === undefined) state.profitMargin = 20;
+
+    // Inject Profit Margin control bar above priceItemsTableBody
+    const priceTable = document.getElementById('priceItemsTableBody')?.closest('.glass-card');
+    if (priceTable && !document.getElementById('profitMarginBar')) {
+      const bar = document.createElement('div');
+      bar.id = 'profitMarginBar';
+      bar.className = 'bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3';
+      bar.innerHTML = `
+        <div class="flex items-center gap-2 text-xs">
+          <span class="font-bold text-emerald-300">نسبة الربح المضافة على كتالوجات التجار (%):</span>
+          <input id="profitMarginInput" type="number" min="0" max="500" value="${state.profitMargin}" class="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-center text-white font-bold" />
+          <button type="button" id="applyMarginBtn" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1 rounded-lg">تطبيق على الكل</button>
+        </div>
+        <p class="text-[11px] text-slate-400">يتم حساب <b class="text-white">سعر البيع للعميل</b> تلقائياً ويمكنك البيع أو النقل للمخزن بضغطة واحدة</p>
+      `;
+      priceTable.insertBefore(bar, priceTable.children[1]);
+
+      document.getElementById('applyMarginBtn').addEventListener('click', () => {
+        const val = Number(document.getElementById('profitMarginInput').value || 0);
+        state.profitMargin = Math.max(0, val);
+        saveState();
+        renderCatalogs();
+        if (typeof logActivity === 'function') logActivity('تحديث نسبة الربح', `تم ضبط نسبة الربح على الكتالوجات إلى ${state.profitMargin}%`);
+        showToast(`تم تحديث أسعار البيع للعملاء بنسبة ربح ${state.profitMargin}%`);
+      });
+    }
+
+    function calcSellPrice(cost) {
+      const c = Number(cost || 0);
+      return Math.round(c + (c * (Number(state.profitMargin || 0) / 100)));
+    }
+
+    window.editPriceItemModal = function(id) {
+      const item = state.priceItems.find(x => x.id === id);
+      if (!item) return;
+      openModal('تعديل سعر الصنف', `
+        <form id="editPriceForm" class="space-y-3">
+          <input id="epName" required value="${item.name}" placeholder="اسم الصنف" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <input id="epCat" required value="${item.category}" placeholder="القسم" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <input id="epSup" value="${item.supplier}" placeholder="التاجر" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <input id="epCost" type="number" required value="${item.price}" placeholder="سعر التاجر (التكلفة)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <button type="submit" class="w-full bg-sky-600 text-white font-bold py-2.5 rounded-xl">حفظ التعديل</button>
+        </form>
+      `);
+      document.getElementById('editPriceForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        item.name = document.getElementById('epName').value.trim();
+        item.category = document.getElementById('epCat').value.trim();
+        item.supplier = document.getElementById('epSup').value.trim();
+        item.price = Number(document.getElementById('epCost').value);
+        saveState();
+        closeModal();
+        renderCatalogs();
+        if (typeof logActivity === 'function') logActivity('تعديل سعر كتالوج', `${item.name} — سعر التاجر: ${item.price} ج.م`);
+        if (typeof sbExec === 'function') sbExec(c => c.from('price_items').update({ name: item.name, category: item.category, supplier: item.supplier, price: item.price }).eq('id', item.id));
+        showToast('تم تحديث الصنف');
+      });
+    };
+
+    window.addPriceToInventory = function(id) {
+      const item = state.priceItems.find(x => x.id === id);
+      if (!item) return;
+      const existing = state.inventory.find(i => i.name.toLowerCase() === item.name.toLowerCase());
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        state.inventory.unshift({ id: Date.now(), name: item.name, category: item.category, qty: 1, min: 2 });
+      }
+      saveState();
+      renderInventory();
+      showToast(`تمت إضافة "${item.name}" للمخزن`);
+    };
+
+    window.quickSellFromCatalog = function(id) {
+      const item = state.priceItems.find(x => x.id === id);
+      if (!item) return;
+      const sellPrice = calcSellPrice(item.price);
+      switchTab('sales');
+      document.getElementById('openNewSaleBtn')?.click();
+      setTimeout(() => {
+        if (document.getElementById('nsItem')) document.getElementById('nsItem').value = item.name;
+        if (document.getElementById('nsPrice')) document.getElementById('nsPrice').value = sellPrice;
+      }, 60);
+    };
+
+    // Override renderCatalogs table to show Supplier Cost (for CEO/Assistant) + Client Selling Price + Quick Actions
+    const _origRenderCatalogsProfit = renderCatalogs;
+    renderCatalogs = function() {
+      _origRenderCatalogsProfit();
+      const canSeeCost = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const marginBar = document.getElementById('profitMarginBar');
+      if (marginBar) marginBar.classList.toggle('hidden', !canSeeCost);
+
+      const q = document.getElementById('priceSearchInput').value.trim().toLowerCase();
+      const items = state.priceItems.filter(i => !q || i.name.toLowerCase().includes(q) || i.category.toLowerCase().includes(q) || i.supplier.toLowerCase().includes(q));
+      const tbody = document.getElementById('priceItemsTableBody');
+      if (!tbody) return;
+
+      tbody.innerHTML = items.map(i => {
+        const sell = calcSellPrice(i.price);
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="py-2.5 px-3 font-semibold text-white">${i.name}</td>
+            <td class="py-2.5 px-3 text-slate-300 text-xs">${i.category}</td>
+            <td class="py-2.5 px-3 text-sky-300 text-xs">${i.supplier}</td>
+            <td class="py-2.5 px-3 text-xs">
+              ${canSeeCost ? `<span class="text-slate-400">تاجر: ${i.price}</span><br/>` : ''}
+              <b class="text-emerald-400 text-sm">بيع: ${sell} ج.م</b>
+            </td>
+            <td class="py-2.5 px-3 text-center space-x-1 space-x-reverse">
+              <button type="button" onclick="quickSellFromCatalog(${i.id})" class="text-[11px] px-2 py-1 rounded bg-emerald-600/25 text-emerald-300 font-bold">بيع</button>
+              <button type="button" onclick="addPriceToInventory(${i.id})" class="text-[11px] px-2 py-1 rounded bg-sky-600/25 text-sky-300 font-bold">للمخزن</button>
+              ${canSeeCost ? `<button type="button" onclick="editPriceItemModal(${i.id})" class="text-[11px] px-2 py-1 rounded bg-amber-500/20 text-amber-300 font-bold">تعديل</button>` : ''}
+              ${canSeeCost ? `<button type="button" onclick="deletePriceItem(${i.id})" class="text-[11px] text-rose-400">حذف</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    };
+
+    renderCatalogs();
+  </script>
   <script>
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
