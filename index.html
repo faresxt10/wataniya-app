@@ -124,6 +124,12 @@
           <span id="badgeSales" class="mr-auto text-[11px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full">0</span>
         </button>
 
+        <button type="button" data-tab="invoices" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-slate-800/70 transition">
+          <i data-lucide="receipt" class="w-4 h-4 text-amber-400"></i>
+          <span>فواتير العملاء والضرائب</span>
+          <span id="badgeInvoices" class="mr-auto text-[11px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full">0</span>
+        </button>
+
         <button type="button" data-tab="suppliers" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-slate-800/70 transition">
           <i data-lucide="phone-call" class="w-4 h-4 text-sky-400"></i>
           <span>التجار والموردين</span>
@@ -516,6 +522,29 @@
         </div>
       </div>
     </section>
+    <!-- TAB: INVOICES & TAX PDF -->
+    <section id="tab-invoices" class="tab-panel hidden space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xl font-extrabold text-white">أرشيف فواتير العملاء والضرائب</h2>
+          <p class="text-xs text-slate-400">إنشاء فواتير رسمية وحفظها لكل عميل للرجوع لها في أي وقت، مع إمكانية إرفاق الفواتير الضريبية (PDF)</p>
+        </div>
+        <button type="button" id="openNewInvoiceBtn" class="inline-flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-extrabold px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/20 transition">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>إنشاء فاتورة جديدة</span>
+        </button>
+      </div>
+
+      <div class="glass-card rounded-2xl p-3">
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute right-3 top-3"></i>
+          <input id="invSearchInput" type="text" placeholder="ابحث باسم العميل، رقم الفاتورة، أو رقم الهاتف للرجوع لأرشيفه..." class="w-full bg-slate-900/90 border border-slate-700/80 rounded-xl pr-9 pl-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400" />
+        </div>
+      </div>
+
+      <div id="invoicesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
     <!-- TAB 7: ACTIVITY LOG (PASSWORD PROTECTED) -->
     <section id="tab-activity_log" class="tab-panel hidden space-y-4">
       <div id="logLockScreen" class="glass-card rounded-2xl p-8 max-w-md mx-auto text-center space-y-4 my-8">
@@ -2324,6 +2353,547 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
       if (window.lucide) lucide.createIcons();
     };
     renderActivityLog();
+  </script>
+
+  <script>
+    // ---------- TECHNICIANS, SELF-CLAIM, SCHEDULING & 3-STAGE WHATSAPP ----------
+    if (!state.technicians) {
+      state.technicians = [
+        { id: 1, name: 'م. أحمد', phone: '01000000001', spec: 'كاميرات وشبكات' },
+        { id: 2, name: 'م. كريم', phone: '01000000002', spec: 'بصمة وسنترالات' }
+      ];
+    }
+
+    function getTechPhone(name) {
+      const t = (state.technicians || []).find(x => x.name === name);
+      return t ? t.phone : '';
+    }
+
+    function formatArabicDateTime(dtStr) {
+      if (!dtStr) return 'قريباً';
+      try {
+        const d = new Date(dtStr);
+        return d.toLocaleString('ar-EG', { weekday: 'long', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch (e) { return dtStr; }
+    }
+
+    function waUrl(phone, text) {
+      const clean = (phone || '').replace(/[^0-9]/g, '');
+      const intl = clean.startsWith('0') ? '2' + clean : clean;
+      return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
+    }
+
+    // Override renderTeam to include Technicians management
+    const _origRenderTeam = renderTeam;
+    renderTeam = function() {
+      _origRenderTeam();
+      const empBox = document.getElementById('employeesList');
+      if (!empBox) return;
+      const techHeader = document.createElement('div');
+      techHeader.className = 'pt-4 mt-4 border-t border-slate-800 space-y-2.5';
+      techHeader.innerHTML = `
+        <div class="flex items-center justify-between">
+          <h4 class="text-sm font-extrabold text-sky-300">الفنيين الميدانيين (متاحين للتعيين واستلام الشغل)</h4>
+          <button type="button" id="openAddTechBtn" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2.5 py-1 rounded-lg">+ إضافة فني</button>
+        </div>
+        <div class="space-y-2">
+          ${(state.technicians || []).map(t => `
+            <div class="bg-slate-900/90 border border-sky-500/20 rounded-xl p-2.5 flex items-center justify-between text-xs">
+              <div>
+                <p class="font-bold text-white">${t.name} <span class="text-[10px] text-sky-400">(${t.spec || 'فني'})</span></p>
+                <p class="text-slate-400 font-mono">${t.phone}</p>
+              </div>
+              <button type="button" onclick="deleteTechnician(${t.id})" class="text-rose-400 hover:text-rose-300 font-semibold">حذف</button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      empBox.appendChild(techHeader);
+      document.getElementById('openAddTechBtn')?.addEventListener('click', () => {
+        openModal('إضافة فني جديد', `
+          <form id="addTechForm" class="space-y-3">
+            <input id="atName" required placeholder="اسم الفني (مثال: م. يوسف)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <input id="atPhone" required placeholder="رقم تليفون الفني" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <input id="atSpec" placeholder="التخصص (مثال: كاميرات وشبكات)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <button type="submit" class="w-full bg-emerald-600 text-white font-bold py-2.5 rounded-xl">حفظ الفني</button>
+          </form>
+        `);
+        document.getElementById('addTechForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          state.technicians.push({
+            id: Date.now(),
+            name: document.getElementById('atName').value.trim(),
+            phone: document.getElementById('atPhone').value.trim(),
+            spec: document.getElementById('atSpec').value.trim() || 'فني صيانة وتركيب'
+          });
+          saveState();
+          closeModal();
+          renderAll();
+          if (typeof logActivity === 'function') logActivity('إضافة فني', `تمت إضافة الفني ${state.technicians[state.technicians.length - 1].name}`);
+          showToast('تمت إضافة الفني بنجاح');
+        });
+      });
+    };
+
+    window.deleteTechnician = function(id) {
+      state.technicians = state.technicians.filter(t => t.id !== id);
+      saveState();
+      renderAll();
+      showToast('تم حذف الفني');
+    };
+
+    // Self-Claim / Assign Tech & Assistant Modal
+    window.openClaimTechModal = function(reqId) {
+      const r = state.requests.find(x => x.id === reqId);
+      if (!r) return;
+      const techOpts = (state.technicians || []).map(t => `<option value="${t.name}" ${r.tech === t.name ? 'selected' : ''}>${t.name} (${t.phone})</option>`).join('');
+      const assistOpts = `<option value="">بدون فني مساعد</option>` + (state.technicians || []).map(t => `<option value="${t.name}" ${r.assistantTech === t.name ? 'selected' : ''}>${t.name}</option>`).join('');
+      openModal('تعيين / استلام الطلب', `
+        <form id="claimTechForm" class="space-y-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">الفني الأساسي المستلم للشغل:</label>
+            <select id="ctMain" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">${techOpts}</select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">فني مساعد (اختياري):</label>
+            <select id="ctAssist" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">${assistOpts}</select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">موعد الزيارة المجدول (اختياري):</label>
+            <input id="ctSched" type="datetime-local" value="${r.scheduledAt || ''}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" dir="ltr" />
+          </div>
+          <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl">تأكيد الاستلام والتعيين</button>
+        </form>
+      `);
+      document.getElementById('claimTechForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        r.tech = document.getElementById('ctMain').value;
+        r.assistantTech = document.getElementById('ctAssist').value;
+        r.scheduledAt = document.getElementById('ctSched').value;
+        if (r.status === 'جديد') r.status = 'قيد التنفيذ';
+        saveState();
+        closeModal();
+        renderAll();
+        pushNotification('تعيين فني للطلب', `استلم ${r.tech} طلب "${r.client}"`);
+        if (typeof logActivity === 'function') logActivity('تعيين / استلام شغل', `الفني ${r.tech} استلم طلب ${r.client}`);
+        if (typeof sbExec === 'function') {
+          sbExec(c => c.from('requests').update({ tech: r.tech, status: r.status, assistant_tech: r.assistantTech, scheduled_at: r.scheduledAt }).eq('id', r.id));
+        }
+        showToast(`تم تعيين ${r.tech} للطلب بنجاح`);
+      });
+    };
+
+    // Enhance Request Cards with Assistant Tech, Scheduled Time, Self-Claim Button & 3 WhatsApp Templates
+    const _prevRenderReq3 = renderRequests;
+    renderRequests = function() {
+      _prevRenderReq3();
+      const cards = document.querySelectorAll('#requestsList > div');
+      const q = document.getElementById('reqSearchInput').value.trim().toLowerCase();
+      const st = document.getElementById('reqStatusFilter').value;
+      const filtered = state.requests.filter(r => {
+        const matchQ = !q || r.client.toLowerCase().includes(q) || r.address.toLowerCase().includes(q) || r.service.toLowerCase().includes(q) || r.notes.toLowerCase().includes(q);
+        const matchSt = st === 'all' || r.status === st;
+        return matchQ && matchSt;
+      });
+
+      cards.forEach((card, idx) => {
+        const r = filtered[idx];
+        if (!r) return;
+        const infoDiv = card.querySelector('.text-xs.text-slate-300');
+        if (infoDiv && !infoDiv.querySelector('.tech-extra-info')) {
+          const extra = document.createElement('div');
+          extra.className = 'tech-extra-info space-y-1 pt-1';
+          if (r.assistantTech) {
+            extra.innerHTML += `<p><span class="text-slate-400">فني مساعد:</span> <span class="text-sky-300">${r.assistantTech}</span></p>`;
+          }
+          if (r.scheduledAt) {
+            extra.innerHTML += `<p><span class="text-slate-400">موعد الزيارة:</span> <span class="text-amber-300 font-semibold">${formatArabicDateTime(r.scheduledAt)}</span></p>`;
+          }
+          infoDiv.appendChild(extra);
+        }
+
+        const footer = card.querySelector('.border-t');
+        if (footer && !footer.querySelector('.wa-suite')) {
+          const techPhone = getTechPhone(r.tech) || 'غير مسجل';
+          const msgWelcome = `مرحباً ${r.client}، تم استلام طلبك رقم #${r.id} في الوطنية للأنظمة الحديثة بنجاح، وسيتم التواصل معك عن قريب.`;
+          const msgSched = `مرحباً ${r.client}، تم جدولة موعد زيارتكم (${formatArabicDateTime(r.scheduledAt)})، وسيكون معكم الفني: ${r.tech} (الوطنية للأنظمة الحديثة).`;
+          const msgArriving = `مرحباً ${r.client}، الفني ${r.tech} على وشك الوصول إليكم خلال ربع ساعة. للتواصل المباشر مع الفني: ${techPhone}`;
+
+          const suite = document.createElement('div');
+          suite.className = 'wa-suite w-full flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/60';
+          suite.innerHTML = `
+            <button type="button" onclick="openClaimTechModal(${r.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-sky-600/25 text-sky-200 border border-sky-500/40 font-bold hover:bg-sky-600/40">استلام / تعيين فني</button>
+            <a href="${waUrl(r.phone, msgWelcome)}" target="_blank" rel="noopener" class="text-[11px] px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 font-semibold hover:bg-emerald-600/30">واتساب ترحيب</a>
+            <a href="${waUrl(r.phone, msgSched)}" target="_blank" rel="noopener" class="text-[11px] px-2 py-1 rounded-lg bg-amber-600/20 text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-600/30">واتساب موعد</a>
+            <a href="${waUrl(r.phone, msgArriving)}" target="_blank" rel="noopener" class="text-[11px] px-2 py-1 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/30 font-semibold hover:bg-purple-600/30">واتساب قبل الوصول</a>
+          `;
+          footer.appendChild(suite);
+        }
+      });
+    };
+
+    renderAll();
+  </script>
+
+  <script>
+    // ---------- AUDIBLE NOTIFICATION RING + ONLINE TECHNICIANS SYNC + SMART WA ----------
+    function playAlertSound() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        [880, 1174.66].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.16);
+          gain.gain.setValueAtTime(0.18, now + i * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.16);
+          osc.stop(now + i * 0.16 + 0.36);
+        });
+      } catch (e) {}
+    }
+
+    // Show a clean one-tap permission bar at top of main if Notification permission not granted yet
+    function showNotifPermissionBannerIfNeeded() {
+      if (!('Notification' in window) || Notification.permission === 'granted') return;
+      const main = document.querySelector('main');
+      if (!main || document.getElementById('notifPermBanner')) return;
+      const bar = document.createElement('div');
+      bar.id = 'notifPermBanner';
+      bar.className = 'glass-card rounded-2xl p-3 border border-sky-500/40 flex flex-wrap items-center justify-between gap-2 bg-sky-500/10';
+      bar.innerHTML = `
+        <p class="text-xs text-sky-200 font-semibold">🔔 فعّل إشعارات وصوت التنبيه عشان التطبيق يرن على موبايلك أول ما يوصل طلب جديد</p>
+        <button type="button" id="grantNotifBannerBtn" class="text-xs bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-xl">تفعيل الرنين والإشعارات</button>
+      `;
+      main.prepend(bar);
+      document.getElementById('grantNotifBannerBtn').addEventListener('click', () => {
+        playAlertSound();
+        Notification.requestPermission().then(p => {
+          if (p === 'granted') {
+            bar.remove();
+            showToast('تم تفعيل الإشعارات والرنين بنجاح!');
+          }
+        }).catch(() => {});
+      });
+    }
+
+    // Ring on incoming Realtime notification/request
+    const _origPushNotifSound = pushNotification;
+    pushNotification = function(title, body) {
+      _origPushNotifSound(title, body);
+      playAlertSound();
+    };
+
+    if (sb) {
+      try {
+        sb.channel('wataniya-ring-channel')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'requests' }, (payload) => {
+            playAlertSound();
+            const c = payload?.new?.client || 'عميل جديد';
+            try {
+              if ('Notification' in window && Notification.permission === 'granted') {
+                new Notification('طلب جديد — الوطنية للأنظمة الحديثة', { body: `تم استلام طلب من: ${c}` });
+              }
+            } catch (e) {}
+            showToast(`🔔 وصل طلب جديد: ${c}`);
+          })
+          .subscribe();
+      } catch (e) {}
+    }
+
+    // Sync technicians to Supabase too
+    const _origSyncTech = syncFromSupabase;
+    syncFromSupabase = async function() {
+      await _origSyncTech();
+      if (sb) {
+        try {
+          const { data, error } = await sb.from('technicians').select('*').order('id', { ascending: true });
+          if (!error && Array.isArray(data) && data.length) {
+            state.technicians = data;
+            saveState();
+            renderTeam();
+          }
+        } catch (e) {}
+      }
+    };
+
+    document.addEventListener('submit', (e) => {
+      if (e.target.id === 'addTechForm' && sb && state.technicians.length) {
+        const t = state.technicians[state.technicians.length - 1];
+        setTimeout(() => {
+          sbExec(c => c.from('technicians').insert([{ name: t.name, phone: t.phone, spec: t.spec }]));
+        }, 120);
+      }
+    });
+
+    window.deleteTechnician = function(id) {
+      state.technicians = state.technicians.filter(t => t.id !== id);
+      saveState();
+      renderAll();
+      if (typeof sbExec === 'function') sbExec(c => c.from('technicians').delete().eq('id', id));
+      showToast('تم حذف الفني');
+    };
+
+    // Guard WhatsApp Appointment / Arriving if no technician assigned yet
+    window.sendSmartWa = function(reqId, kind) {
+      const r = state.requests.find(x => x.id === reqId);
+      if (!r) return;
+      if ((kind === 'sched' || kind === 'arriving') && (!r.tech || r.tech === 'غير محدد' || r.tech === 'طلب من الموقع الإلكتروني')) {
+        showToast('اختار الفني المستلم للطلب الأول عشان اسمه ورقمه يظهروا في الرسالة');
+        openClaimTechModal(reqId);
+        return;
+      }
+      const techPhone = getTechPhone(r.tech) || 'غير مسجل';
+      let msg = '';
+      if (kind === 'welcome') {
+        msg = `مرحباً ${r.client}، تم استلام طلبك رقم #${r.id} في الوطنية للأنظمة الحديثة بنجاح، وسيتم التواصل معك عن قريب.`;
+      } else if (kind === 'sched') {
+        msg = `مرحباً ${r.client}، تم جدولة موعد زيارتكم (${formatArabicDateTime(r.scheduledAt)})، وسيكون معكم الفني: ${r.tech} (الوطنية للأنظمة الحديثة).`;
+      } else {
+        msg = `مرحباً ${r.client}، الفني ${r.tech} على وشك الوصول إليكم خلال ربع ساعة. للتواصل المباشر مع الفني: ${techPhone}`;
+      }
+      if (typeof logActivity === 'function') logActivity('تواصل واتساب', `إرسال رسالة (${kind}) للعميل ${r.client} — طلب #${r.id}`);
+      window.open(waUrl(r.phone, msg), '_blank', 'noopener');
+    };
+
+    const _prevRenderReq4 = renderRequests;
+    renderRequests = function() {
+      _prevRenderReq4();
+      const cards = document.querySelectorAll('#requestsList > div');
+      const q = document.getElementById('reqSearchInput').value.trim().toLowerCase();
+      const st = document.getElementById('reqStatusFilter').value;
+      const filtered = state.requests.filter(r => {
+        const matchQ = !q || r.client.toLowerCase().includes(q) || r.address.toLowerCase().includes(q) || r.service.toLowerCase().includes(q) || r.notes.toLowerCase().includes(q);
+        const matchSt = st === 'all' || r.status === st;
+        return matchQ && matchSt;
+      });
+      cards.forEach((card, idx) => {
+        const r = filtered[idx];
+        if (!r) return;
+        const suite = card.querySelector('.wa-suite');
+        if (suite) {
+          suite.innerHTML = `
+            <button type="button" onclick="openClaimTechModal(${r.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-sky-600/25 text-sky-200 border border-sky-500/40 font-bold hover:bg-sky-600/40">استلام / تعيين فني</button>
+            <button type="button" onclick="sendSmartWa(${r.id}, 'welcome')" class="text-[11px] px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 font-semibold hover:bg-emerald-600/30">واتساب ترحيب (#${r.id})</button>
+            <button type="button" onclick="sendSmartWa(${r.id}, 'sched')" class="text-[11px] px-2 py-1 rounded-lg bg-amber-600/20 text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-600/30">واتساب موعد</button>
+            <button type="button" onclick="sendSmartWa(${r.id}, 'arriving')" class="text-[11px] px-2 py-1 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/30 font-semibold hover:bg-purple-600/30">واتساب قبل الوصول</button>
+          `;
+        }
+      });
+    };
+
+    const _origApplyPerms = applyUserPermissions;
+    applyUserPermissions = function() {
+      _origApplyPerms();
+      if (state.currentUser) showNotifPermissionBannerIfNeeded();
+    };
+
+    renderAll();
+    if (state.currentUser) showNotifPermissionBannerIfNeeded();
+  </script>
+
+  <script>
+    // ---------- INVOICES ARCHIVE, PDF GENERATOR & TAX PDF ATTACHMENT ----------
+    if (!state.invoices) state.invoices = [];
+
+    function renderInvoices() {
+      const badge = document.getElementById('badgeInvoices');
+      if (badge) badge.textContent = state.invoices.length;
+
+      const q = (document.getElementById('invSearchInput')?.value || '').trim().toLowerCase();
+      const list = document.getElementById('invoicesList');
+      if (!list) return;
+
+      const filtered = state.invoices.filter(inv =>
+        !q || (inv.client || '').toLowerCase().includes(q) || String(inv.invNo || inv.id).includes(q) || (inv.phone || '').includes(q) || (inv.itemsText || '').toLowerCase().includes(q)
+      );
+
+      if (!filtered.length) {
+        list.innerHTML = `<div class="col-span-full glass-card rounded-2xl p-8 text-center text-slate-400 text-sm">لا توجد فواتير مسجلة بعد — اضغط "إنشاء فاتورة جديدة" لحفظ أول فاتورة في أرشيف العميل.</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map(inv => `
+        <div class="glass-card rounded-2xl p-4 space-y-3 flex flex-col justify-between">
+          <div class="space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-white text-base">${inv.client}</h3>
+                <p class="text-xs text-amber-300 font-mono font-bold">فاتورة #${inv.invNo || inv.id} • ${inv.date}</p>
+              </div>
+              <span class="text-sm font-extrabold text-emerald-400">${Number(inv.total).toLocaleString()} ج.م</span>
+            </div>
+            <p class="text-xs text-slate-300"><span class="text-slate-400">الهاتف:</span> ${inv.phone || 'غير مسجل'}</p>
+            <p class="text-xs bg-slate-900/80 p-2 rounded-xl border border-slate-800 text-slate-300 whitespace-pre-line">${inv.itemsText}</p>
+            ${inv.taxPdfName ? `<p class="text-[11px] text-sky-300 font-semibold">📎 فاتورة ضريبية مرفقة: ${inv.taxPdfName}</p>` : ''}
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="printInvoiceModal(${inv.id})" class="text-[11px] px-2.5 py-1 rounded-lg bg-sky-600/25 text-sky-200 border border-sky-500/40 font-bold hover:bg-sky-600/40">معاينة / PDF</button>
+              <label class="cursor-pointer text-[11px] px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold hover:bg-amber-500/30">
+                <span>رفع ضريبية PDF</span>
+                <input type="file" accept="application/pdf,.pdf" class="hidden" onchange="attachTaxPdf(${inv.id}, this)" />
+              </label>
+              ${inv.taxPdfData ? `<button type="button" onclick="viewTaxPdf(${inv.id})" class="text-[11px] px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 font-bold">عرض الضريبية</button>` : ''}
+            </div>
+            <button type="button" onclick="deleteInvoice(${inv.id})" class="text-[11px] text-rose-400 font-semibold">حذف</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('invSearchInput')?.addEventListener('input', renderInvoices);
+
+    document.getElementById('openNewInvoiceBtn')?.addEventListener('click', () => {
+      openModal('إنشاء فاتورة عميل جديدة', `
+        <form id="newInvoiceForm" class="space-y-3">
+          <input id="niClient" required placeholder="اسم العميل / الشركة" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <input id="niPhone" placeholder="رقم الهاتف" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <textarea id="niItems" required rows="3" placeholder="تفاصيل الأصناف / الخدمات والكميات (مثال: 4 كاميرات 5MP + تركيب)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"></textarea>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="niSubtotal" type="number" required placeholder="المبلغ قبل الضريبة (ج.م)" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <input id="niTax" type="number" value="0" min="0" max="100" placeholder="الضريبة % (مثلاً 0 أو 14)" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          </div>
+          <input id="niWarranty" placeholder="الضمان / ملاحظات (مثال: ضمان سنة شاملة)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+          <button type="submit" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold py-2.5 rounded-xl">حفظ الفاتورة في الأرشيف</button>
+        </form>
+      `);
+      document.getElementById('newInvoiceForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const sub = Number(document.getElementById('niSubtotal').value);
+        const taxPct = Number(document.getElementById('niTax').value || 0);
+        const total = Math.round(sub + (sub * taxPct / 100));
+        const inv = {
+          id: Date.now(),
+          invNo: 'INV-' + String(Date.now()).slice(-5),
+          date: new Date().toISOString().slice(0, 10),
+          client: document.getElementById('niClient').value.trim(),
+          phone: document.getElementById('niPhone').value.trim(),
+          itemsText: document.getElementById('niItems').value.trim(),
+          subtotal: sub,
+          taxPct,
+          total,
+          warranty: document.getElementById('niWarranty').value.trim(),
+          taxPdfName: '',
+          taxPdfData: ''
+        };
+        state.invoices.unshift(inv);
+        saveState();
+        closeModal();
+        renderInvoices();
+        if (typeof logActivity === 'function') logActivity('إنشاء فاتورة', `فاتورة ${inv.invNo} للعميل ${inv.client} بقيمة ${inv.total} ج.م`);
+        if (typeof sbExec === 'function') {
+          sbExec(c => c.from('invoices').insert([{
+            inv_no: inv.invNo, inv_date: inv.date, client: inv.client, phone: inv.phone,
+            items_text: inv.itemsText, subtotal: inv.subtotal, tax_pct: inv.taxPct, total: inv.total, warranty: inv.warranty
+          }]));
+        }
+        showToast(`تم حفظ الفاتورة ${inv.invNo}`);
+      });
+    });
+
+    window.attachTaxPdf = function(id, input) {
+      const file = input.files[0];
+      if (!file) return;
+      const inv = state.invoices.find(x => x.id === id);
+      if (!inv) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        inv.taxPdfName = file.name;
+        inv.taxPdfData = reader.result;
+        saveState();
+        renderInvoices();
+        if (typeof logActivity === 'function') logActivity('رفع فاتورة ضريبية', `إرفاق ${file.name} للفاتورة ${inv.invNo || inv.id}`);
+        showToast(`تم إرفاق الفاتورة الضريبية: ${file.name}`);
+      };
+      reader.readAsDataURL(file);
+    };
+
+    window.viewTaxPdf = function(id) {
+      const inv = state.invoices.find(x => x.id === id);
+      if (!inv || !inv.taxPdfData) {
+        showToast('أعد رفع ملف الـ PDF للمعاينة');
+        return;
+      }
+      openModal(`الفاتورة الضريبية: ${inv.taxPdfName}`, `
+        <div class="w-full h-[65vh] bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
+          <iframe src="${inv.taxPdfData}" class="w-full h-full" title="${inv.taxPdfName}"></iframe>
+        </div>
+      `);
+    };
+
+    window.printInvoiceModal = function(id) {
+      const inv = state.invoices.find(x => x.id === id);
+      if (!inv) return;
+      openModal(`معاينة فاتورة #${inv.invNo || inv.id}`, `
+        <div id="printableInvoice" class="bg-white text-slate-900 p-6 rounded-xl space-y-4 text-sm">
+          <div class="flex items-center justify-between border-b-2 border-sky-600 pb-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900">الوطنية للأنظمة الحديثة</h2>
+              <p class="text-xs text-slate-600">توريد وتركيب وصيانة الأنظمة التقنية</p>
+            </div>
+            <div class="text-left text-xs">
+              <p class="font-bold">رقم الفاتورة: <span class="font-mono">${inv.invNo || inv.id}</span></p>
+              <p>التاريخ: ${inv.date}</p>
+            </div>
+          </div>
+          <div class="bg-slate-100 p-3 rounded-lg text-xs space-y-1">
+            <p><b>العميل:</b> ${inv.client}</p>
+            <p><b>الهاتف:</b> ${inv.phone || '—'}</p>
+          </div>
+          <div class="border border-slate-300 rounded-lg p-3 whitespace-pre-line text-xs leading-relaxed">
+            <b>الأصناف والخدمات:</b><br/>${inv.itemsText}
+          </div>
+          <div class="flex justify-between items-center pt-2 border-t border-slate-300 text-sm">
+            <span>الضريبة: <b>${inv.taxPct || 0}%</b></span>
+            <span class="text-lg font-extrabold text-sky-700">الإجمالي: ${Number(inv.total).toLocaleString()} ج.م</span>
+          </div>
+          ${inv.warranty ? `<p class="text-xs text-slate-600"><b>ملاحظات / الضمان:</b> ${inv.warranty}</p>` : ''}
+        </div>
+        <button type="button" onclick="window.print()" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-xl mt-2">طباعة أو حفظ كـ PDF</button>
+      `);
+    };
+
+    window.deleteInvoice = function(id) {
+      state.invoices = state.invoices.filter(x => x.id !== id);
+      saveState();
+      renderInvoices();
+      if (typeof sbExec === 'function') sbExec(c => c.from('invoices').delete().eq('id', id));
+      showToast('تم حذف الفاتورة');
+    };
+
+    // Sync invoices with Supabase
+    const _origSyncInv = syncFromSupabase;
+    syncFromSupabase = async function() {
+      await _origSyncInv();
+      if (sb) {
+        try {
+          const { data, error } = await sb.from('invoices').select('*').order('id', { ascending: false });
+          if (!error && Array.isArray(data)) {
+            state.invoices = data.map(x => ({
+              id: x.id, invNo: x.inv_no, date: x.inv_date, client: x.client, phone: x.phone,
+              itemsText: x.items_text, subtotal: x.subtotal, taxPct: x.tax_pct, total: x.total,
+              warranty: x.warranty, taxPdfName: '', taxPdfData: ''
+            }));
+            saveState();
+            renderInvoices();
+          }
+        } catch (e) {}
+      }
+    };
+
+    const _origRenderAllInv = renderAll;
+    renderAll = function() {
+      _origRenderAllInv();
+      renderInvoices();
+      if (window.lucide) lucide.createIcons();
+    };
+    renderInvoices();
   </script>
 </body>
 </html>
