@@ -170,6 +170,10 @@
 
     <!-- Bottom Status & Cloud Sync -->
     <div class="p-4 border-t border-slate-800/80 space-y-2.5">
+      <button type="button" id="openPasswordsModalBtn" onclick="openPasswordsManagerModal()" class="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold transition">
+        <i data-lucide="key-round" class="w-4 h-4"></i>
+        <span>كلمات المرور (مزامنة أونلاين)</span>
+      </button>
       <button type="button" id="openCloudModalBtn" class="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-bold transition">
         <i data-lucide="cloud" class="w-4 h-4"></i>
         <span>إعداد الربط الأونلاين والتثبيت</span>
@@ -1092,25 +1096,35 @@
     }
 
     function renderTeam() {
-      document.getElementById('employeesList').innerHTML = state.employees.map(e => `
-        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
-          <div>
-            <p class="font-bold text-white text-sm">${e.name}</p>
-            <p class="text-xs text-sky-400">${e.dept}</p>
+      document.getElementById('employeesList').innerHTML = state.employees.length
+        ? state.employees.map(e => `
+          <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div>
+              <p class="font-bold text-white text-sm">${e.name}</p>
+              <p class="text-xs text-sky-400">${e.dept}</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <a href="tel:${e.phone}" class="text-xs text-slate-300 font-mono hover:text-sky-300">${e.phone}</a>
+              <button type="button" onclick="deleteEmployee(${e.id})" class="text-xs px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white font-bold transition">حذف</button>
+            </div>
           </div>
-          <a href="tel:${e.phone}" class="text-xs text-slate-300 font-mono hover:text-sky-300">${e.phone}</a>
-        </div>
-      `).join('');
+        `).join('')
+        : '<p class="text-xs text-slate-400 text-center py-3">لا يوجد موظفون مضافون حالياً.</p>';
 
-      document.getElementById('toolsList').innerHTML = state.tools.map(t => `
-        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
-          <div>
-            <p class="font-bold text-white text-sm">${t.name}</p>
-            <p class="text-xs text-slate-400">العُهدة مع: <span class="text-sky-300">${t.holder}</span></p>
+      document.getElementById('toolsList').innerHTML = state.tools.length
+        ? state.tools.map(t => `
+          <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div>
+              <p class="font-bold text-white text-sm">${t.name}</p>
+              <p class="text-xs text-slate-400">العُهدة مع: <span class="text-sky-300">${t.holder}</span></p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] px-2.5 py-1 rounded-full bg-slate-800 text-slate-200 font-semibold">${t.status}</span>
+              <button type="button" onclick="deleteTool(${t.id})" class="text-xs px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white font-bold transition">حذف</button>
+            </div>
           </div>
-          <span class="text-[11px] px-2.5 py-1 rounded-full bg-slate-800 text-slate-200 font-semibold">${t.status}</span>
-        </div>
-      `).join('');
+        `).join('')
+        : '<p class="text-xs text-slate-400 text-center py-3">لا توجد عُدد شغل مضافة حالياً.</p>';
     }
 
     function renderAll() {
@@ -1211,6 +1225,7 @@
         e.preventDefault();
         state.accPassword = document.getElementById('newAccPassInput').value.trim();
         saveState();
+        if (typeof syncPasswordsToCloud === 'function') syncPasswordsToCloud();
         closeModal();
         showToast('تم تحديث كلمة مرور الحسابات بنجاح');
       });
@@ -2128,6 +2143,17 @@ CREATE TABLE transactions (id bigint primary key generated always as identity, t
           }));
         }
 
+        try {
+          const { data: setRow, error: setErr } = await sb.from('app_settings').select('value').eq('key', 'passwords').maybeSingle();
+          if (!setErr && setRow && setRow.value) {
+            const parsed = JSON.parse(setRow.value);
+            if (parsed.users) state.users = parsed.users;
+            if (parsed.accPassword) state.accPassword = parsed.accPassword;
+            if (parsed.logPassword) state.logPassword = parsed.logPassword;
+            if (parsed.masterResetPass) state.masterResetPass = parsed.masterResetPass;
+          }
+        } catch (e) {}
+
         prevReqCount = state.requests.length;
         prevSupCount = state.suppliers.length;
         saveState();
@@ -2373,6 +2399,7 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
         e.preventDefault();
         state.logPassword = document.getElementById('newLogPassInput').value.trim();
         saveState();
+        if (typeof syncPasswordsToCloud === 'function') syncPasswordsToCloud();
         closeModal();
         showToast('تم تحديث كلمة مرور السجل');
       });
@@ -4380,6 +4407,207 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
         `);
       });
     };
+
+    // ---------- CLOUD PASSWORD SYNC (app_settings) ----------
+    window.syncPasswordsToCloud = async function() {
+      if (!sb) return;
+      try {
+        const payload = JSON.stringify({
+          users: state.users,
+          accPassword: state.accPassword,
+          logPassword: state.logPassword,
+          masterResetPass: state.masterResetPass
+        });
+        await sb.from('app_settings').upsert({ key: 'passwords', value: payload });
+      } catch (e) {}
+    };
+
+    const _origApplyPermsPass = applyUserPermissions;
+    applyUserPermissions = function() {
+      _origApplyPermsPass();
+      const canManage = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const btn = document.getElementById('openPasswordsModalBtn');
+      if (btn) {
+        btn.classList.remove('hidden');
+        const span = btn.querySelector('span');
+        if (span) span.textContent = canManage ? 'كلمات المرور (مزامنة أونلاين)' : 'تغيير كلمة مروري';
+      }
+    };
+
+    window.openPasswordsManagerModal = function() {
+      const canManage = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      if (!canManage) {
+        openModal('تغيير كلمة مروري (مدير المهندسين)', `
+          <form id="engSelfPassForm" class="space-y-3 text-xs">
+            <div>
+              <label class="block text-slate-300 font-bold mb-1">كلمة المرور الحالية:</label>
+              <input id="engOldPass" type="password" required placeholder="أدخل كلمة المرور الحالية" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-sky-300 font-bold mb-1">كلمة المرور الجديدة:</label>
+              <input id="engNewPass" type="password" required placeholder="أدخل كلمة المرور الجديدة" class="w-full bg-slate-900 border border-sky-500/40 rounded-xl px-3 py-2 text-white" />
+            </div>
+            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">حفظ ومزامنة كلمة المرور</button>
+          </form>
+        `);
+        document.getElementById('engSelfPassForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const oldP = document.getElementById('engOldPass').value.trim();
+          const newP = document.getElementById('engNewPass').value.trim();
+          if (oldP !== (state.users?.eng_manager?.password || '303')) {
+            showToast('كلمة المرور الحالية غير صحيحة');
+            return;
+          }
+          if (!newP) return;
+          state.users.eng_manager.password = newP;
+          saveState();
+          await syncPasswordsToCloud();
+          if (typeof logActivity === 'function') logActivity('تغيير كلمة مرور', 'قام مدير المهندسين بتحديث كلمة مروره');
+          closeModal();
+          showToast('تم تغيير كلمة مرورك وحفظها أونلاين بنجاح');
+        });
+        return;
+      }
+      openModal('إدارة كلمات المرور (تُحفظ أونلاين للجميع)', `
+        <form id="allPasswordsForm" class="space-y-3 text-xs">
+          <div class="bg-sky-500/10 border border-sky-500/30 rounded-xl p-2.5 text-sky-300">
+            أي كلمة مرور تعدلها هنا بتتحفظ في <b>Supabase</b> وبتسمّع عند باقي الأجهزة تلقائياً.
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-slate-300 font-bold mb-1">باسورد المدير التنفيذي (CEO):</label>
+              <input id="pmCeo" required value="${state.users?.CEO?.password || '101'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-slate-300 font-bold mb-1">باسورد مساعد الـ CEO:</label>
+              <input id="pmAst" required value="${state.users?.assistant?.password || '202'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-slate-300 font-bold mb-1">باسورد مدير المهندسين:</label>
+              <input id="pmEng" required value="${state.users?.eng_manager?.password || '303'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-amber-300 font-bold mb-1">باسورد قسم الحسابات:</label>
+              <input id="pmAcc" required value="${state.accPassword || '2026'}" class="w-full bg-slate-900 border border-amber-500/40 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-purple-300 font-bold mb-1">باسورد سجل النشاطات:</label>
+              <input id="pmLog" required value="${state.logPassword || '9090'}" class="w-full bg-slate-900 border border-purple-500/40 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+            <div>
+              <label class="block text-rose-300 font-bold mb-1">باسورد التصفير ومسح البضاعة/الكتالوج:</label>
+              <input id="pmReset" required value="${state.masterResetPass || '9999'}" class="w-full bg-slate-900 border border-rose-500/40 rounded-xl px-3 py-2 text-white font-bold" />
+            </div>
+          </div>
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">حفظ ومزامنة كلمات المرور أونلاين</button>
+        </form>
+      `);
+      document.getElementById('allPasswordsForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        state.users.CEO.password = document.getElementById('pmCeo').value.trim();
+        state.users.assistant.password = document.getElementById('pmAst').value.trim();
+        state.users.eng_manager.password = document.getElementById('pmEng').value.trim();
+        state.accPassword = document.getElementById('pmAcc').value.trim();
+        state.logPassword = document.getElementById('pmLog').value.trim();
+        state.masterResetPass = document.getElementById('pmReset').value.trim();
+        saveState();
+        await syncPasswordsToCloud();
+        if (typeof logActivity === 'function') logActivity('تحديث كلمات المرور', 'تم حفظ ومزامنة كلمات المرور عبر السحابة');
+        closeModal();
+        showToast('تم حفظ كلمات المرور ومزامنتها أونلاين للجميع');
+      });
+    };
+
+    // ---------- DELETE EMPLOYEES & TOOLS + FULL AUDIT LOGGING ----------
+    window.deleteEmployee = function(id) {
+      const emp = state.employees.find(e => e.id === id);
+      if (!emp) return;
+      state.employees = state.employees.filter(e => e.id !== id);
+      saveState();
+      renderTeam();
+      if (typeof logActivity === 'function') logActivity('حذف موظف', `تم حذف الموظف: ${emp.name} (${emp.dept || ''})`);
+      showToast(`تم حذف الموظف: ${emp.name}`);
+    };
+
+    window.deleteTool = function(id) {
+      const tool = state.tools.find(t => t.id === id);
+      if (!tool) return;
+      state.tools = state.tools.filter(t => t.id !== id);
+      saveState();
+      renderTeam();
+      if (typeof logActivity === 'function') logActivity('حذف عدة شغل', `تم حذف العُهدة: ${tool.name} (كانت مع: ${tool.holder || 'غير محدد'})`);
+      showToast(`تم حذف العُهدة: ${tool.name}`);
+    };
+
+    // Wrap delete actions so EVERY deletion shows in Activity Log
+    const _logOrigDeleteTech = window.deleteTechnician;
+    window.deleteTechnician = function(id) {
+      const t = (state.technicians || []).find(x => x.id === id);
+      if (t && typeof logActivity === 'function') logActivity('حذف فني', `تم حذف الفني: ${t.name} (${t.phone || ''})`);
+      if (typeof _logOrigDeleteTech === 'function') _logOrigDeleteTech(id);
+    };
+
+    const _logOrigDeleteReq = window.deleteReq;
+    window.deleteReq = function(id) {
+      const r = (state.requests || []).find(x => x.id === id);
+      if (r && typeof logActivity === 'function') logActivity('حذف طلب عميل', `تم حذف طلب العميل: ${r.client} — ${r.service || ''}`);
+      if (typeof _logOrigDeleteReq === 'function') _logOrigDeleteReq(id);
+    };
+
+    const _logOrigDeleteSale = window.deleteSale;
+    window.deleteSale = function(id) {
+      const s = (state.sales || []).find(x => x.id === id);
+      if (s && typeof logActivity === 'function') logActivity('حذف عملية بيع', `تم حذف مبيعة العميل: ${s.client} — ${s.item || ''} (${s.price || 0} ج.م)`);
+      if (typeof _logOrigDeleteSale === 'function') _logOrigDeleteSale(id);
+    };
+
+    const _logOrigDeleteSup = window.deleteSupplier;
+    window.deleteSupplier = function(id) {
+      const sp = (state.suppliers || []).find(x => x.id === id);
+      if (sp && typeof logActivity === 'function') logActivity('حذف تاجر / مورد', `تم حذف المورد: ${sp.name}`);
+      if (typeof _logOrigDeleteSup === 'function') _logOrigDeleteSup(id);
+    };
+
+    const _logOrigDeleteCat = window.deleteCatalog;
+    window.deleteCatalog = function(id) {
+      const c = (state.catalogs || []).find(x => x.id === id);
+      if (c && typeof logActivity === 'function') logActivity('حذف ملف كتالوج', `تم حذف الكتالوج: ${c.name} (${c.supplier || ''})`);
+      if (typeof _logOrigDeleteCat === 'function') _logOrigDeleteCat(id);
+    };
+
+    const _logOrigDeletePrice = window.deletePriceItem;
+    window.deletePriceItem = function(id) {
+      const p = (state.priceItems || []).find(x => x.id === id);
+      if (p && typeof logActivity === 'function') logActivity('حذف صنف من الأسعار', `تم حذف الصنف: ${p.name} (${p.price || 0} ج.م)`);
+      if (typeof _logOrigDeletePrice === 'function') _logOrigDeletePrice(id);
+    };
+
+    if (typeof window.deleteInvoice === 'function') {
+      const _logOrigDeleteInv = window.deleteInvoice;
+      window.deleteInvoice = function(id) {
+        const iv = (state.invoices || []).find(x => x.id === id);
+        if (iv && typeof logActivity === 'function') logActivity('حذف فاتورة', `تم حذف الفاتورة: ${iv.invNo || ''} — ${iv.client || ''}`);
+        _logOrigDeleteInv(id);
+      };
+    }
+
+    if (typeof window.updateStatus === 'function') {
+      const _logOrigUpdateStatus = window.updateStatus;
+      window.updateStatus = function(id, status) {
+        const r = (state.requests || []).find(x => x.id === id);
+        if (r && typeof logActivity === 'function') logActivity('تغيير حالة طلب', `طلب ${r.client} تحول إلى: ${status}`);
+        _logOrigUpdateStatus(id, status);
+      };
+    }
+
+    if (typeof window.updateSaleStatus === 'function') {
+      const _logOrigUpdateSaleStatus = window.updateSaleStatus;
+      window.updateSaleStatus = function(id, status) {
+        const s = (state.sales || []).find(x => x.id === id);
+        if (s && typeof logActivity === 'function') logActivity('تغيير حالة بيع/شحنة', `مبيعة ${s.client} (${s.item || ''}) تحولت إلى: ${status}`);
+        _logOrigUpdateSaleStatus(id, status);
+      };
+    }
 
     window.execWipeInventory = function(scope) {
       if (scope === 'all') {
