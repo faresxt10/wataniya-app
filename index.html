@@ -702,7 +702,7 @@
         <p class="font-bold text-sky-300">كلمات المرور الافتراضية للتجربة (تقدر تغيرها من جوه):</p>
         <p>• <b class="text-white">CEO:</b> <span class="font-mono text-sky-300">101</span> (كامل الصلاحيات + الحسابات)</p>
         <p>• <b class="text-white">مساعد الـ CEO:</b> <span class="font-mono text-sky-300">202</span> (كامل الصلاحيات + الحسابات)</p>
-        <p>• <b class="text-white">مدير المهندسين:</b> <span class="font-mono text-sky-300">303</span> (كل الأقسام ما عدا الحسابات)</p>
+        <p>• <b class="text-white">مدير المهندسين:</b> <span class="font-mono text-sky-300">303</span> (كل الأقسام + الحسابات، بدون التصفير)</p>
       </div>
     </div>
   </div>
@@ -1474,10 +1474,11 @@ CREATE TABLE transactions (id bigint primary key generated always as identity, t
     const DEFAULT_USERS = {
       CEO: { label: 'المدير التنفيذي (CEO)', password: '101', canSeeAccounting: true },
       assistant: { label: 'مساعد الـ CEO', password: '202', canSeeAccounting: true },
-      eng_manager: { label: 'مدير المهندسين', password: '303', canSeeAccounting: false }
+      eng_manager: { label: 'مدير المهندسين', password: '303', canSeeAccounting: true }
     };
 
     if (!state.users) state.users = JSON.parse(JSON.stringify(DEFAULT_USERS));
+    if (state.users.eng_manager) state.users.eng_manager.canSeeAccounting = true;
     if (!state.notifications) state.notifications = [
       { id: 1, title: 'مرحباً بكم في نظام الوطنية', body: 'تم تفعيل نظام الإشعارات الفورية للجميع', time: 'الآن', read: false }
     ];
@@ -2147,7 +2148,10 @@ CREATE TABLE transactions (id bigint primary key generated always as identity, t
           const { data: setRow, error: setErr } = await sb.from('app_settings').select('value').eq('key', 'passwords').maybeSingle();
           if (!setErr && setRow && setRow.value) {
             const parsed = JSON.parse(setRow.value);
-            if (parsed.users) state.users = parsed.users;
+            if (parsed.users) {
+              state.users = parsed.users;
+              if (state.users.eng_manager) state.users.eng_manager.canSeeAccounting = true;
+            }
             if (parsed.accPassword) state.accPassword = parsed.accPassword;
             if (parsed.logPassword) state.logPassword = parsed.logPassword;
             if (parsed.masterResetPass) state.masterResetPass = parsed.masterResetPass;
@@ -4409,85 +4413,67 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
     };
 
     // ---------- CLOUD PASSWORD SYNC (app_settings) ----------
-    window.syncPasswordsToCloud = async function() {
+    window.syncPasswordsToCloud = async function(partialPatch) {
       if (!sb) return;
       try {
-        const payload = JSON.stringify({
-          users: state.users,
+        // Fetch latest cloud snapshot first so changing one user's password never overwrites another user's password
+        let latest = {
+          users: JSON.parse(JSON.stringify(state.users)),
           accPassword: state.accPassword,
           logPassword: state.logPassword,
           masterResetPass: state.masterResetPass
-        });
-        await sb.from('app_settings').upsert({ key: 'passwords', value: payload });
+        };
+        const { data: row } = await sb.from('app_settings').select('value').eq('key', 'passwords').maybeSingle();
+        if (row && row.value) {
+          const parsed = JSON.parse(row.value);
+          if (parsed.users) latest.users = parsed.users;
+          if (parsed.accPassword) latest.accPassword = parsed.accPassword;
+          if (parsed.logPassword) latest.logPassword = parsed.logPassword;
+          if (parsed.masterResetPass) latest.masterResetPass = parsed.masterResetPass;
+        }
+        if (partialPatch && partialPatch.userKey && latest.users[partialPatch.userKey]) {
+          latest.users[partialPatch.userKey].password = partialPatch.newPassword;
+        }
+        if (partialPatch && partialPatch.shared) {
+          if (partialPatch.accPassword) latest.accPassword = partialPatch.accPassword;
+          if (partialPatch.logPassword) latest.logPassword = partialPatch.logPassword;
+          if (partialPatch.masterResetPass) latest.masterResetPass = partialPatch.masterResetPass;
+        }
+        if (latest.users.eng_manager) latest.users.eng_manager.canSeeAccounting = true;
+        await sb.from('app_settings').upsert({ key: 'passwords', value: JSON.stringify(latest) });
       } catch (e) {}
     };
 
     const _origApplyPermsPass = applyUserPermissions;
     applyUserPermissions = function() {
+      if (state.users && state.users.eng_manager) state.users.eng_manager.canSeeAccounting = true;
       _origApplyPermsPass();
-      const canManage = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
+      const canManageShared = state.currentUser === 'CEO' || state.currentUser === 'assistant';
       const btn = document.getElementById('openPasswordsModalBtn');
       if (btn) {
         btn.classList.remove('hidden');
         const span = btn.querySelector('span');
-        if (span) span.textContent = canManage ? 'كلمات المرور (مزامنة أونلاين)' : 'تغيير كلمة مروري';
+        if (span) span.textContent = canManageShared ? 'كلمة مروري + كلمات النظام' : 'تغيير كلمة مروري';
       }
     };
 
     window.openPasswordsManagerModal = function() {
-      const canManage = state.currentUser === 'CEO' || state.currentUser === 'assistant' || !state.currentUser;
-      if (!canManage) {
-        openModal('تغيير كلمة مروري (مدير المهندسين)', `
-          <form id="engSelfPassForm" class="space-y-3 text-xs">
-            <div>
-              <label class="block text-slate-300 font-bold mb-1">كلمة المرور الحالية:</label>
-              <input id="engOldPass" type="password" required placeholder="أدخل كلمة المرور الحالية" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-            </div>
-            <div>
-              <label class="block text-sky-300 font-bold mb-1">كلمة المرور الجديدة:</label>
-              <input id="engNewPass" type="password" required placeholder="أدخل كلمة المرور الجديدة" class="w-full bg-slate-900 border border-sky-500/40 rounded-xl px-3 py-2 text-white" />
-            </div>
-            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">حفظ ومزامنة كلمة المرور</button>
-          </form>
-        `);
-        document.getElementById('engSelfPassForm').addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const oldP = document.getElementById('engOldPass').value.trim();
-          const newP = document.getElementById('engNewPass').value.trim();
-          if (oldP !== (state.users?.eng_manager?.password || '303')) {
-            showToast('كلمة المرور الحالية غير صحيحة');
-            return;
-          }
-          if (!newP) return;
-          state.users.eng_manager.password = newP;
-          saveState();
-          await syncPasswordsToCloud();
-          if (typeof logActivity === 'function') logActivity('تغيير كلمة مرور', 'قام مدير المهندسين بتحديث كلمة مروره');
-          closeModal();
-          showToast('تم تغيير كلمة مرورك وحفظها أونلاين بنجاح');
-        });
+      const curKey = state.currentUser;
+      if (!curKey || !state.users[curKey]) {
+        showToast('سجّل الدخول الأول لتغيير كلمة المرور');
         return;
       }
-      openModal('إدارة كلمات المرور (تُحفظ أونلاين للجميع)', `
-        <form id="allPasswordsForm" class="space-y-3 text-xs">
-          <div class="bg-sky-500/10 border border-sky-500/30 rounded-xl p-2.5 text-sky-300">
-            أي كلمة مرور تعدلها هنا بتتحفظ في <b>Supabase</b> وبتسمّع عند باقي الأجهزة تلقائياً.
+      const curLabel = state.users[curKey].label;
+      const canManageShared = curKey === 'CEO' || curKey === 'assistant';
+
+      const sharedSectionHtml = canManageShared ? `
+        <div class="pt-3 mt-3 border-t border-slate-800 space-y-2.5">
+          <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2 text-amber-300 text-[11px]">
+            <b>كلمات المرور المشتركة للنظام</b> (صلاحية الـ CEO ومساعد الـ CEO فقط — بتتغير عند الكل أونلاين)
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <form id="sharedPasswordsForm" class="space-y-2.5">
             <div>
-              <label class="block text-slate-300 font-bold mb-1">باسورد المدير التنفيذي (CEO):</label>
-              <input id="pmCeo" required value="${state.users?.CEO?.password || '101'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
-            </div>
-            <div>
-              <label class="block text-slate-300 font-bold mb-1">باسورد مساعد الـ CEO:</label>
-              <input id="pmAst" required value="${state.users?.assistant?.password || '202'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
-            </div>
-            <div>
-              <label class="block text-slate-300 font-bold mb-1">باسورد مدير المهندسين:</label>
-              <input id="pmEng" required value="${state.users?.eng_manager?.password || '303'}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold" />
-            </div>
-            <div>
-              <label class="block text-amber-300 font-bold mb-1">باسورد قسم الحسابات:</label>
+              <label class="block text-amber-300 font-bold mb-1">باسورد قسم الحسابات والمالية:</label>
               <input id="pmAcc" required value="${state.accPassword || '2026'}" class="w-full bg-slate-900 border border-amber-500/40 rounded-xl px-3 py-2 text-white font-bold" />
             </div>
             <div>
@@ -4498,24 +4484,65 @@ async function sendWebsiteOrder(client, phone, address, service, notes) {
               <label class="block text-rose-300 font-bold mb-1">باسورد التصفير ومسح البضاعة/الكتالوج:</label>
               <input id="pmReset" required value="${state.masterResetPass || '9999'}" class="w-full bg-slate-900 border border-rose-500/40 rounded-xl px-3 py-2 text-white font-bold" />
             </div>
+            <button type="submit" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl">حفظ كلمات النظام أونلاين للجميع</button>
+          </form>
+        </div>
+      ` : '';
+
+      openModal(`إعدادات كلمة المرور — ${curLabel}`, `
+        <div class="space-y-3 text-xs">
+          <div class="bg-sky-500/10 border border-sky-500/30 rounded-xl p-2.5 text-sky-300">
+            كل مستخدم بيتحكم في <b>كلمة مروره الشخصية فقط</b>، ومحدش يقدر يشوف أو يغيّر باسورد حساب تاني.
           </div>
-          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">حفظ ومزامنة كلمات المرور أونلاين</button>
-        </form>
+          <form id="selfPasswordForm" class="space-y-2.5">
+            <div>
+              <label class="block text-slate-300 font-bold mb-1">كلمة المرور الحالية (${curLabel}):</label>
+              <input id="spOldPass" type="password" required placeholder="أدخل كلمة مرورك الحالية" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-emerald-300 font-bold mb-1">كلمة المرور الجديدة:</label>
+              <input id="spNewPass" type="password" required placeholder="أدخل كلمة مرورك الجديدة" class="w-full bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-white" />
+            </div>
+            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl">تحديث كلمة مروري الشخصية أونلاين</button>
+          </form>
+          ${sharedSectionHtml}
+        </div>
       `);
-      document.getElementById('allPasswordsForm').addEventListener('submit', async (e) => {
+
+      document.getElementById('selfPasswordForm').addEventListener('submit', async (e) => {
         e.preventDefault();
-        state.users.CEO.password = document.getElementById('pmCeo').value.trim();
-        state.users.assistant.password = document.getElementById('pmAst').value.trim();
-        state.users.eng_manager.password = document.getElementById('pmEng').value.trim();
-        state.accPassword = document.getElementById('pmAcc').value.trim();
-        state.logPassword = document.getElementById('pmLog').value.trim();
-        state.masterResetPass = document.getElementById('pmReset').value.trim();
+        const oldP = document.getElementById('spOldPass').value.trim();
+        const newP = document.getElementById('spNewPass').value.trim();
+        if (oldP !== state.users[curKey].password) {
+          showToast('كلمة المرور الحالية غير صحيحة');
+          return;
+        }
+        if (!newP) return;
+        state.users[curKey].password = newP;
         saveState();
-        await syncPasswordsToCloud();
-        if (typeof logActivity === 'function') logActivity('تحديث كلمات المرور', 'تم حفظ ومزامنة كلمات المرور عبر السحابة');
+        await syncPasswordsToCloud({ userKey: curKey, newPassword: newP });
+        if (typeof logActivity === 'function') logActivity('تغيير كلمة مرور شخصية', `قام ${curLabel} بتحديث كلمة مرور حسابه`);
         closeModal();
-        showToast('تم حفظ كلمات المرور ومزامنتها أونلاين للجميع');
+        showToast('تم تحديث كلمة مرورك الشخصية وحفظها أونلاين بنجاح');
       });
+
+      const sharedForm = document.getElementById('sharedPasswordsForm');
+      if (sharedForm) {
+        sharedForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const acc = document.getElementById('pmAcc').value.trim();
+          const log = document.getElementById('pmLog').value.trim();
+          const rst = document.getElementById('pmReset').value.trim();
+          state.accPassword = acc;
+          state.logPassword = log;
+          state.masterResetPass = rst;
+          saveState();
+          await syncPasswordsToCloud({ shared: true, accPassword: acc, logPassword: log, masterResetPass: rst });
+          if (typeof logActivity === 'function') logActivity('تحديث كلمات مرور النظام', `تم تحديث باسوردات الحسابات والسجل والتصفير بواسطة ${curLabel}`);
+          closeModal();
+          showToast('تم تحديث كلمات مرور النظام ومزامنتها أونلاين للجميع');
+        });
+      }
     };
 
     // ---------- DELETE EMPLOYEES & TOOLS + FULL AUDIT LOGGING ----------
